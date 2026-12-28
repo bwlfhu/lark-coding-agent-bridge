@@ -8,7 +8,10 @@ export interface DesktopThread {
   section: { id: string } | null;
 }
 
+export type DesktopSummary = Pick<DesktopThread, 'id' | 'cwd' | 'name'> & { updatedAt: number };
+
 export interface DesktopApi {
+  list(ids: string[]): Promise<DesktopSummary[]>;
   read(id: string): Promise<DesktopThread>;
   hasSection(id: string): Promise<boolean>;
   createSection(name: string): Promise<string>;
@@ -69,6 +72,20 @@ export function desktopConnection(binary: string, home: string, timeoutMs = 6000
       });
       input.write('{"method":"initialized","params":{}}\n');
       return await use({
+        async list(ids) {
+          const result: DesktopSummary[] = [];
+          for (let offset = 0; offset < ids.length; offset += 100) {
+            const includedThreadIds = ids.slice(offset, offset + 100);
+            const page = await request<{ data: DesktopSummary[] }>('thread/list', {
+              includedThreadIds, sourceKinds: ['exec', 'cli', 'vscode', 'appServer', 'unknown'],
+              modelProviders: [], archived: false, useStateDbOnly: true, limit: 100,
+            });
+            for (const { id, cwd, name, updatedAt } of page.data) {
+              if (includedThreadIds.includes(id)) result.push({ id, cwd, name, updatedAt });
+            }
+          }
+          return result;
+        },
         async read(threadId) {
           const { thread } = await request<{ thread: DesktopThread }>('thread/read', { threadId, includeTurns: false });
           if (thread.id !== threadId || !thread.cwd || (thread.section !== null && !thread.section?.id)) {

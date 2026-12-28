@@ -18,6 +18,7 @@ describe('Codex desktop session links', () => {
     a = { identity, kind: 'topic', threadId: 'a' };
     b = { identity: { ...identity, scopeId: 'chat:two' }, kind: 'topic', threadId: 'b' };
     api = {
+      list: vi.fn(async (ids: string[]) => ids.map(id => ({ ...threads.get(id)!, updatedAt: 1 }))),
       read: vi.fn(async (id: string) => ({ ...threads.get(id)! })),
       hasSection: vi.fn(async () => true),
       createSection: vi.fn(async () => 'managed'),
@@ -92,6 +93,75 @@ describe('Codex desktop session links', () => {
     expect(api.move).toHaveBeenCalledTimes(1);
     await links().configureTopic(a, 'unlink', false);
     expect(await links().configureTopic(b, 'status', false)).toContain('继承（关）');
+  });
+
+  it('collects new threads in a hub without creating pins or modifying manual placements', async () => {
+    await writeFile(join(root, 'desktop.json'), '{"placement":"hub","autoLinkOwnerDm":true,"hubPort":47832}');
+    const dm = { ...a, kind: 'dm' as const };
+    expect(await links().hubPort()).toBe(47832);
+    threads.get('a')!.section = { id: 'manually-pinned' };
+    await links().apply('observe', dm);
+    await links().configureTopic({ ...b, threadId: undefined }, 'link', false);
+    await links().apply('observe', b);
+    expect(await links().hubMembers()).toEqual([{ id: 'a', kind: 'dm' }, { id: 'b', kind: 'topic' }]);
+    expect(await links().apply('status', b)).toContain('已接入桌面会话列表');
+    const rows = await links().hubList(await links().hubMembers());
+    expect(rows[1]).toMatchObject({ id: 'b', name: '话题 b' });
+    expect(rows[1]).not.toHaveProperty('cwd');
+    expect(rows[1]).not.toHaveProperty('preview');
+    await links().configureTopic(b, 'unlink', false);
+    await links().apply('unlink', dm);
+    expect(await links().hubMembers()).toEqual([]);
+    expect(api.move).not.toHaveBeenCalled();
+    expect(api.createSection).not.toHaveBeenCalled();
+    expect(threads.get('a')?.section?.id).toBe('manually-pinned');
+  });
+
+  it('replaces only the owner DM in the directory, even if the old thread disappeared', async () => {
+    await writeFile(join(root, 'desktop.json'), '{"placement":"hub","autoLinkOwnerDm":true}');
+    await links().apply('observe', { ...a, kind: 'dm' });
+    threads.delete('a');
+    await links().apply('observe', { ...b, kind: 'dm' });
+    expect(await links().hubMembers()).toEqual([{ id: 'b', kind: 'dm' }]);
+    expect(api.move).not.toHaveBeenCalled();
+    expect(api.read).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports already linked threads in the hub when old pins are released and supports switching back', async () => {
+    const prefs = join(root, 'desktop.json');
+    await writeFile(prefs, '{"placement":"pinned"}');
+    await links().apply('link', a);
+    threads.get('a')!.section = null;
+    await writeFile(prefs, '{"placement":"hub"}');
+    expect(await links().apply('status', a)).toContain('已接入桌面会话列表');
+    await links().apply('link', a);
+    expect(threads.get('a')!.section).toBeNull();
+    await writeFile(prefs, '{"placement":"pinned"}');
+    expect(await links().apply('status', a)).toContain('未接入');
+    await links().apply('link', a);
+    expect(threads.get('a')!.section).not.toBeNull();
+    await links().apply('unlink', a);
+    expect(threads.get('a')!.section).toBeNull();
+  });
+
+  it('can clear hub-only topics without starting an app server', async () => {
+    await writeFile(join(root, 'desktop.json'), '{"placement":"hub"}');
+    await links().configureTopic(a, 'link', false);
+    await links().apply('observe', b);
+    const offline = new DesktopLinks(root, 'app', root, 'Bot', async () => { throw Error('offline'); });
+    await offline.configureTopic(a, 'unlink', false);
+    expect(await links().hubMembers()).toEqual([]);
+  });
+
+  it('rotates the owner DM after a previous native thread was deleted', async () => {
+    const prefs = join(root, 'desktop.json');
+    await writeFile(prefs, '{"placement":"pinned"}');
+    await links().apply('link', { ...a, kind: 'dm' });
+    threads.delete('a');
+    vi.mocked(api.list).mockResolvedValue([]);
+    await writeFile(prefs, '{"placement":"hub","autoLinkOwnerDm":true}');
+    await links().apply('observe', { ...b, kind: 'dm' });
+    expect(await links().hubMembers()).toEqual([{ id: 'b', kind: 'dm' }]);
   });
 
   it('selects one topic even at a shared cwd and survives restart without duplicate moves', async () => {

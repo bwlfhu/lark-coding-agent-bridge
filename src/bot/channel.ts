@@ -40,6 +40,7 @@ import {
   maybeSendCompletionReminder,
 } from './completion-reminder';
 import { desktopFor } from '../session/desktop-link';
+import { startDesktopHub } from '../ui/desktop-hub';
 import { preservesPendingMessages, tryHandleCommand, type Controls } from '../commands';
 import { ensureBotRegistrySelfRegistration } from '../config/bot-registry-service';
 import type { AppConfig } from '../config/schema';
@@ -2101,6 +2102,11 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
   const knownChatsRefresh = startKnownChatsRefreshTimer(channel, controls);
 
   const identity = channel.botIdentity;
+  const hub = await startDesktopHub(desktopFor(controls, identity?.name), identity?.name ?? controls.profile)
+    .catch(() => {
+      log.warn('desktop', 'hub-start-failed', {});
+      return undefined;
+    });
   // Late-bind the bot's own IM identity into the agent adapter so the system
   // prompt can state "this open_id is you" with the real value. Covers both
   // initial start and credential-swap reconnects (both go through here).
@@ -2197,6 +2203,7 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
     channel,
     disconnect: async () => {
       activeRuns.pauseNewRuns('bridge-disconnect');
+      hub?.close();
       await desktopControl?.close();
       await askUserBroker?.close();
       knownChatsRefresh.stop();

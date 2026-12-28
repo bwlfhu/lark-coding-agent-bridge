@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞书会话</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f8f7;--paper:white;--ink:#1b302e;--sub:#60736f;--green:#006b56;--pale:#e4f3ed;--line:#dae4df;--hover:#f5fbf8}
+@media(prefers-color-scheme:dark){:root{--bg:#161a19;--paper:#202624;--ink:#eef4ef;--sub:#a5b7b1;--green:#7edec3;--pale:#273f38;--line:#35423e;--hover:#29332f}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:810px;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:clamp(18px,5vw,48px) clamp(14px,4vw,30px)}
+header,.line,.row,summary,label,.actions,.meta,.status{display:flex;align-items:center}
+header{gap:13px;margin-bottom:24px}
+#avatar{background:#086b55;color:#fff;font-weight:600;font-size:23px;display:grid;place-items:center;width:49px;height:49px;border-radius:15px;flex-shrink:0}
+h1{margin:0 0 1px;font-size:23px;line-height:1.35;letter-spacing:-.3px;overflow-wrap:anywhere}
+.subtle,footer,.meta{font-size:12px;color:var(--sub)}
+.status{gap:6px;font-size:12px;color:var(--sub);margin-left:auto;white-space:nowrap}
+.status:before{content:'';width:6px;height:6px;background:var(--green);border-radius:50%}
+.status.busy:before{background:#c89248}
+.line{gap:10px;margin-bottom:26px}label{background:var(--paper);border:1px solid var(--line);border-radius:10px;gap:9px;min-width:0;flex:1;padding:10px 12px;color:var(--sub)}
+input,button,a{color:inherit;font:inherit}input{width:100%;min-width:0;outline:none;border:0;background:transparent;font-size:14px}
+button{display:grid;place-items:center;cursor:pointer;background:none;border:none;padding:8px;border-radius:8px;color:var(--sub)}
+button:hover,button:focus-visible,.row:hover{background:var(--hover);color:var(--green)}
+button:focus-visible,a:focus-visible,label:focus-within,summary:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+#refresh{padding:11px;border:1px solid var(--line);background:var(--paper)}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+details{margin:0 0 21px}summary{list-style:none;gap:7px;font-weight:600;cursor:pointer;margin-bottom:8px;font-size:14px}
+summary::-webkit-details-marker{display:none}
+details:not([open]) summary svg{transform:rotate(-90deg)}summary svg{color:var(--sub)}
+.count{color:var(--green);background:var(--pale);font-variant-numeric:tabular-nums;border-radius:6px;font-size:12px;font-weight:500;padding:0 6px}
+.cards{border:1px solid var(--line);background:var(--paper);border-radius:14px;overflow:hidden}
+.row{gap:10px;padding:0 14px 0 18px}
+.row+.row{border-top:1px solid var(--line)}
+a{min-width:0;flex:1;text-decoration:none;display:block;padding:16px 0}
+a:focus-visible{outline-offset:-2px}
+strong{font-size:15px;font-weight:550;overflow-wrap:anywhere}
+.meta{margin-top:5px;gap:5px;flex-wrap:wrap;overflow-wrap:anywhere}
+.meta time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.actions{color:var(--green);gap:6px}
+.actions button:last-child{color:var(--green);background:var(--pale)}
+#notice{font-size:13px;color:var(--green);margin-bottom:12px;overflow-wrap:anywhere}
+#notice:empty{display:none}
+#empty{text-align:center;padding:25px 5px;color:var(--sub)}
+footer{margin-top:28px;padding-top:16px;border-top:1px solid var(--line)}
+@media(max-width:440px){body{font-size:13px}.row{gap:6px;padding:0 10px 0 13px}.actions{gap:2px}.meta{font-size:11px}.status{font-size:11px}header{gap:9px}h1{font-size:21px}#avatar{width:43px;height:43px;font-size:21px}}
+@media(max-width:320px){.status{display:none}.actions button:first-child{display:none}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" height="13" width="13" rx="3"/><path d="M4 16a2 2 0 0 1-2-2V5a3 3 0 0 1 3-3h9a2 2 0 0 1 2 2"/></symbol>
+<symbol id="open" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+<symbol id="reload" viewBox="0 0 24 24"><path d="M21 3v6h-6M3 21v-6h6M20.4 9A9 9 0 0 0 4 7m-.4 8A9 9 0 0 0 20 17"/></symbol>
+</svg>
+<header><div id="avatar">飞</div><div><h1 id="title">飞书会话</h1><div class="subtle" id="summary">正在读取本机会话</div></div><span id="status" class="status busy">连接中</span></header>
+<div class="line"><label><svg width="18" height="18"><use href="#search"/></svg><input id="q" type="search" placeholder="搜索会话或工作目录" aria-label="搜索会话或工作目录"></label><button type="button" title="刷新列表" aria-label="刷新列表" id="refresh"><svg width="19" height="19"><use href="#reload"/></svg></button></div>
+<div id="notice" role="status"></div>
+<main id="groups"></main>
+<div hidden id="empty"></div>
+<footer>点击标题或箭头，回到 Codex 原会话。列表仅包含已接入的会话。</footer>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const el = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+function icon(id, size = 16) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg'), use = document.createElementNS(ns,'use');
+  svg.setAttribute('width',size); svg.setAttribute('height',size);
+  svg.setAttribute('aria-hidden','true'); use.setAttribute('href','#' + id);
+  svg.append(use);
+  return svg;
+}
+const headers = {'X-Bridge-Hub':'1'};
+let items = [], native = false, busy = false, timer, fingerprint;
+function say(message) {
+  clearTimeout(timer); $('notice').textContent = message;
+  timer = setTimeout(() => $('notice').textContent = '',3800);
+}
+function button(title, sym, fn) {
+  const b = el('button'); b.type='button'; b.title=title; b.setAttribute('aria-label',title);
+  b.append(icon(sym)); b.onclick=fn;return b;
+}
+function card(t) {
+  const row=el('div',null,'row'), a=el('a'), meta=el('div',null,'meta');
+  const title=t.name || '会话 ' + t.id.slice(-6);
+  const url='codex://threads/'+t.id;
+  a.href=url;
+  const d=new Date(t.updated*1000);
+  const time=el('time',d.toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}));
+  time.title='最近更新 '+d.toLocaleString('zh-CN');
+  meta.append(icon('folder',14),el('span',t.workspace || '本机'),' · ',time);
+  a.append(el('strong',title),meta);
+  a.onclick=async ev=>{
+    if(!native || ev.metaKey || ev.ctrlKey) return;
+    ev.preventDefault();
+    try {
+      const r=await fetch('/open/'+t.id,{method:'POST',headers});
+      if(!r.ok)throw Error();
+      say('已打开 '+title);
+    } catch {say('未能打开。请刷新列表，或复制链接到浏览器地址栏。');}
+  };
+  const actions=el('div',null,'actions');
+  actions.append(button('复制链接 · '+title,'copy',async()=>{
+    try{await navigator.clipboard.writeText(url);say('已复制原会话链接');}
+    catch{window.prompt('复制会话链接',url);}
+  }),button('打开 · '+title,'open',()=>a.click()));
+  row.append(a,actions);
+  return row;
+}
+function render() {
+  const q=$('q').value.toLowerCase().trim();
+  const shown=items.filter(t=>[t.name,t.workspace,t.id].some(x=>x && x.toLowerCase().includes(q)));
+  const main=$('groups'),prev=new Map([...main.children].map(s=>[s.dataset.kind,s.open]));
+  main.replaceChildren();
+  for (const [kind,label] of [['dm','本人单聊'],['topic','群话题'],['group','普通群']]) {
+    const rows=shown.filter(x=>x.kind===kind);
+    if (!rows.length)continue;
+    const section=el('details');section.dataset.kind=kind; section.open=q ? true : prev.get(kind)??true;
+    const heading=el('summary'); heading.append(icon('down'),label,el('span',rows.length,'count'));
+    const group=el('div',null,'cards');group.append(...rows.map(card));
+    section.append(heading,group);main.append(section);
+  }
+  $('empty').hidden=shown.length>0;
+  $('empty').textContent=q?'没有匹配的会话':'尚无已接入的会话';
+  $('summary').textContent=q?'找到 '+shown.length+' 条会话':'飞书 · '+items.length+' 条会话';
+}
+async function update(force=false) {
+  if(busy)return;
+  busy=true;
+  try {
+    const response=await fetch('/threads'+(force?'?refresh':''),{headers,cache:'no-store',signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw Error();
+    const data=await response.json(),signature=JSON.stringify(data);
+    if(fingerprint!==signature){
+      fingerprint=signature;items=data.threads;native=data.native;
+      document.title=data.name+' · 飞书会话';
+      $('title').textContent=data.name;$('avatar').textContent=[...data.name][0]||'飞';render();
+    }
+    $('status').textContent='自动更新';$('status').className='status';
+    if(force)say('列表已刷新');
+  } catch {
+    $('status').textContent='稍后重连';$('status').className='status busy';
+    if(!fingerprint)$('summary').textContent='暂时无法读取，请检查本机 Bridge';
+  } finally{busy=false;}
+}
+$('q').oninput=render;
+$('refresh').onclick=()=>update(true);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)update();});
+window.addEventListener('focus',()=>update());
+setInterval(()=>{if(!document.hidden)update();},8000);
+update();
+</script>
+</body>
+</html>

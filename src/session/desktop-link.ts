@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { Controls } from '../commands';
 import { resolveAppPaths } from '../config/app-paths';
 import { writeFileAtomic } from '../platform/atomic-write';
@@ -19,6 +19,8 @@ export type DesktopAction = 'link' | 'unlink' | 'status' | 'observe';
 interface LinkState {
   section?: string;
   managedPins?: string[];
+  // A hub entry has no placement owned by Bridge in the native sidebar.
+  hubEntries?: string[];
   ownerDm?: string;
   // These keys are independent of the Codex cwd and policy fingerprint.
   groups?: Record<string, boolean>;
@@ -35,6 +37,7 @@ interface LinkState {
 const PINNED = '01984de2-8f74-7c91-a3b2-5c5e937cf318';
 
 function placement(state: LinkState, id: string): string | undefined {
+  if (state.hubEntries?.includes(id)) return undefined;
   return state.managedPins?.includes(id) ? PINNED : state.section;
 }
 
@@ -105,6 +108,31 @@ export class DesktopLinks {
     return writeFileAtomic(this.path, JSON.stringify({ ...state, appId: this.appId, home: this.home }) + '\n', { mode: 0o600 });
   }
 
+  async hubPort(): Promise<number | undefined> {
+    const prefs = await jsonOr<{ placement?: string; hubPort?: number }>(join(this.dir, 'desktop.json'), {});
+    if (prefs.placement !== 'hub') return;
+    const port = prefs.hubPort ?? 47831;
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid desktop hub port');
+    return port;
+  }
+
+  async hubMembers() {
+    const { linked, topicThreads, ownerDm } = await this.state();
+    return linked.map(id => ({
+      id, kind: id === ownerDm ? 'dm' : topicThreads?.[id] ? 'topic' : 'group',
+    }));
+  }
+
+  async hubList(members: Awaited<ReturnType<DesktopLinks['hubMembers']>>) {
+    const byId = new Map(members.map(member => [member.id, member.kind]));
+    const rows = members.length ? await this.connect(api => api.list([...byId.keys()])) : [];
+    return rows.filter(t => byId.has(t.id)).map(t => ({
+      id: t.id, kind: byId.get(t.id), workspace: basename(t.cwd),
+      name: t.name?.startsWith(this.botName + ' · ') ? t.name.slice(this.botName.length + 3) : t.name,
+      updated: t.updatedAt,
+    })).sort((a, b) => b.updated - a.updated);
+  }
+
   // Called after resolving the real resume target, before spawning exec resume -C.
   async checkResume(threadId: string, cwd: string): Promise<string | undefined> {
     try {
@@ -163,11 +191,15 @@ export class DesktopLinks {
         // topicThreads keeps the ownership needed by a later unlink attempt.
         state.linking = state.linking?.filter(id => !affected(state.topicThreads?.[id] ?? ''));
         await this.save(state);
-        if (ids.length) await this.connect(async api => {
-          for (const [id] of ids) {
+        const native = ids.filter(([id]) => placement(state, id));
+        for (const [id] of ids) {
+          if (!placement(state, id)) await this.forget(state, target, id);
+        }
+        if (native.length) await this.connect(async api => {
+          for (const [id] of native) {
             try {
-              const thread = await api.read(id);
-              if (thread.section && thread.section.id === placement(state, id)) await this.move(api, id, null);
+              const slot = placement(state, id);
+              if (slot && (await api.read(id)).section?.id === slot) await this.move(api, id, null);
               await this.forget(state, target, id);
             } catch { failed++; }
           }
@@ -212,6 +244,10 @@ export class DesktopLinks {
         if (preferences.autoLinkOwnerDm !== true) return '';
       }
     }
+    if (action === 'unlink' && state.hubEntries?.includes(id)) {
+      await this.forget(state, target, id);
+      return '已从桌面会话列表移除，保留原会话和工作区。';
+    }
     if (action === 'unlink' && !known && !retry) {
       await this.forget(state, target, id);
       return '未接入。已取消等待，保留原会话。';
@@ -227,29 +263,33 @@ export class DesktopLinks {
         return thread.section && !placed ? manual : '已解除桌面关联，保留原会话和工作区。';
       }
       if (await realpath(thread.cwd) !== target.identity.cwdRealpath) return mismatch;
-      if (thread.section && !placed) return manual;
+      const hub = !!state.hubEntries?.includes(id);
+      const prefs = await jsonOr<{ placement?: string }>(join(this.dir, 'desktop.json'), {});
+      const useHub = prefs.placement === 'hub';
+      if (thread.section && !placed && !useHub) return manual;
       if (action === 'status') {
+        if (useHub && known) return '已接入桌面会话列表，工作目录一致。';
         if (pending && !placed) return waiting;
         return (placed ? '已接入' : '未接入') + ' Codex 桌面端，工作目录一致。';
       }
-      const prefs = await jsonOr<{ placement?: string }>(join(this.dir, 'desktop.json'), {});
       const pin = (placed || retry) ? managed === PINNED : prefs.placement === 'pinned';
-      if (pin && !placed && !await api.hasSection(PINNED)) {
+      if (!useHub && pin && !placed && !await api.hasSection(PINNED)) {
         throw new Error('Pinned desktop section unavailable');
       }
-      if (!pin && (!state.section || (!placed && !await api.hasSection(state.section)))) {
+      if (!useHub && !pin && (!state.section || (!placed && !await api.hasSection(state.section)))) {
         state.section = await api.createSection(this.botName);
         await this.save(state);
       }
-      const destination = pin ? PINNED : state.section;
-      if (!destination) throw new Error('Desktop section unavailable');
+      const destination = useHub ? undefined : pin ? PINNED : state.section;
+      if (!useHub && !destination) throw new Error('Desktop section unavailable');
       const label = title || state.pending[key] || (target.kind === 'dm' ? '本人单聊' :
         (target.kind === 'topic' ? '话题 ' : '群聊 ') + id.slice(-6));
       if (await stale()) return '当前会话已切换，请重新确认。';
-      if (!thread.name) await api.name(id, this.botName + ' · ' + label);
+      if (!thread.name && (!useHub || !thread.section)) await api.name(id, this.botName + ' · ' + label);
       // Persist intent before an RPC whose reply can be lost after the move commits.
-      if (!placed) {
+      if (destination && !placed) {
         if (!retry) {
+          state.hubEntries = state.hubEntries?.filter(t => t !== id);
           (state.linking ??= []).push(id);
           if (topic) (state.topicThreads ??= {})[id] = topic;
           state.managedPins = state.managedPins?.filter(t => t !== id);
@@ -260,12 +300,16 @@ export class DesktopLinks {
       }
       state.linking = state.linking?.filter(t => t !== id);
       if (await stale()) {
-        if (!placed) {
+        if (destination && !placed) {
           if ((await api.read(id)).section?.id === destination) await this.move(api, id, null);
           state.managedPins = state.managedPins?.filter(t => t !== id);
         }
         await this.save(state);
         return '当前会话已切换，请重新确认。';
+      }
+      if (useHub && !placed && !hub) {
+        (state.hubEntries ??= []).push(id);
+        state.managedPins = state.managedPins?.filter(t => t !== id);
       }
       if (!known) state.linked.push(id);
       if (topic) (state.topicThreads ??= {})[id] = topic;
@@ -275,19 +319,23 @@ export class DesktopLinks {
       // Keep the old DM pointer until cleanup succeeds. The persisted linking
       // intent lets a subsequent observation retry after a lost response.
       if (target.kind === 'dm' && prior && prior !== id && state.linked.includes(prior)) {
-        const old = await api.read(prior);
-        if (old.section && old.section.id === placement(state, prior)) await this.move(api, prior, null);
+        const priorPlacement = placement(state, prior);
+        if (priorPlacement && (!useHub || (await api.list([prior])).some(row => row.id === prior))) {
+          if ((await api.read(prior)).section?.id === priorPlacement) await this.move(api, prior, null);
+        }
+        state.hubEntries = state.hubEntries?.filter(t => t !== prior);
         state.managedPins = state.managedPins?.filter(t => t !== prior);
         state.linked = state.linked.filter(t => t !== prior);
       }
       if (target.kind === 'dm') state.ownerDm = id;
       await this.save(state);
-      return '已接入 Codex 桌面端，工作目录一致。';
+      return useHub ? '已接入桌面会话列表，工作目录一致。' : '已接入 Codex 桌面端，工作目录一致。';
     });
   }
 
   private async forget(state: LinkState, target: DesktopTarget, id: string) {
     state.linked = state.linked.filter(t => t !== id);
+    state.hubEntries = state.hubEntries?.filter(t => t !== id);
     state.managedPins = state.managedPins?.filter(t => t !== id);
     state.linking = state.linking?.filter(t => t !== id);
     delete state.topicThreads?.[id];
