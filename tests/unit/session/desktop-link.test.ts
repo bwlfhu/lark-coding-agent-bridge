@@ -155,6 +155,31 @@ describe('Codex desktop session links', () => {
     expect(threads.get('b')!.section).toBeNull();
   });
 
+  it('can use the built-in pins, retaining manual pins and remembering placement across preference changes', async () => {
+    const pinned = '01984de2-8f74-7c91-a3b2-5c5e937cf318';
+    const config = join(root, 'desktop.json');
+    await writeFile(config, '{"placement":"pinned"}');
+    threads.get('b')!.section = { id: pinned };
+    await links().apply('link', a);
+    await links().apply('link', b);
+    expect(api.createSection).not.toHaveBeenCalled();
+    expect(threads.get('a')!.section?.id).toBe(pinned);
+    expect(await links().apply('status', a)).toContain('已接入');
+    await writeFile(config, '{}');
+    await links().apply('unlink', a);
+    await links().apply('unlink', b);
+    expect(threads.get('a')!.section).toBeNull();
+    expect(threads.get('b')!.section?.id).toBe(pinned);
+    expect(api.move).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fall back to an arbitrary section when the reserved pin id is unavailable', async () => {
+    await writeFile(join(root, 'desktop.json'), '{"placement":"pinned"}');
+    vi.mocked(api.hasSection).mockResolvedValue(false);
+    await expect(links().apply('link', a)).rejects.toThrow('Pinned desktop section unavailable');
+    expect(api.move).not.toHaveBeenCalled();
+  });
+
   it('rejects an unavailable binary instead of hanging', async () => {
     await expect(desktopConnection(join(root, 'missing'), root, 200)(client => client.read('a'))).rejects.toThrow();
   });

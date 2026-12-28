@@ -18,11 +18,20 @@ export type DesktopAction = 'link' | 'unlink' | 'status' | 'observe';
 
 interface LinkState {
   section?: string;
+  managedPins?: string[];
   ownerDm?: string;
   linked: string[];
   linking?: string[];
   ignored: string[];
   pending: Record<string, string>;
+}
+
+// Reserved built-in Pinned section in Codex. Verify availability before use.
+// Matching the localized name would let a user-created namesake capture links.
+const PINNED = '01984de2-8f74-7c91-a3b2-5c5e937cf318';
+
+function placement(state: LinkState, id: string): string | undefined {
+  return state.managedPins?.includes(id) ? PINNED : state.section;
 }
 
 const mismatch = '工作目录不一致。请先核对飞书与桌面工作区，或使用 /new 另开会话。';
@@ -122,7 +131,8 @@ export class DesktopLinks {
       if (await stale()) return '当前会话已切换，请重新确认。';
       return this.connect(async api => {
         const thread = await api.read(id);
-        const placed = !!state.section && thread.section?.id === state.section;
+        const managed = placement(state, id);
+        const placed = !!managed && thread.section?.id === managed && (known || retry);
         if (action === 'unlink') {
           if (placed) await this.move(api, id, null);
           await this.forget(state, target, id);
@@ -134,10 +144,17 @@ export class DesktopLinks {
           if (pending && !placed) return waiting;
           return (placed ? '已接入' : '未接入') + ' Codex 桌面端，工作目录一致。';
         }
-        if (!state.section || (!placed && !await api.hasSection(state.section))) {
+        const prefs = await jsonOr<{ placement?: string }>(join(this.dir, 'desktop.json'), {});
+        const pin = (placed || retry) ? managed === PINNED : prefs.placement === 'pinned';
+        if (pin && !placed && !await api.hasSection(PINNED)) {
+          throw new Error('Pinned desktop section unavailable');
+        }
+        if (!pin && (!state.section || (!placed && !await api.hasSection(state.section)))) {
           state.section = await api.createSection(this.botName);
           await this.save(state);
         }
+        const destination = pin ? PINNED : state.section;
+        if (!destination) throw new Error('Desktop section unavailable');
         const label = title || state.pending[key] || (target.kind === 'dm' ? '本人单聊' :
           (target.kind === 'topic' ? '话题 ' : '群聊 ') + id.slice(-6));
         if (await stale()) return '当前会话已切换，请重新确认。';
@@ -146,13 +163,18 @@ export class DesktopLinks {
         if (!placed) {
           if (!retry) {
             (state.linking ??= []).push(id);
+            state.managedPins = state.managedPins?.filter(t => t !== id);
+            if (pin) (state.managedPins ??= []).push(id);
             await this.save(state);
           }
-          await this.move(api, id, state.section);
+          await this.move(api, id, destination);
         }
         state.linking = state.linking?.filter(t => t !== id);
         if (await stale()) {
-          if (!placed && (await api.read(id)).section?.id === state.section) await this.move(api, id, null);
+          if (!placed) {
+            if ((await api.read(id)).section?.id === destination) await this.move(api, id, null);
+            state.managedPins = state.managedPins?.filter(t => t !== id);
+          }
           await this.save(state);
           return '当前会话已切换，请重新确认。';
         }
@@ -164,7 +186,8 @@ export class DesktopLinks {
         // intent lets a subsequent observation retry after a lost response.
         if (target.kind === 'dm' && prior && prior !== id && state.linked.includes(prior)) {
           const old = await api.read(prior);
-          if (old.section?.id === state.section) await this.move(api, prior, null);
+          if (old.section && old.section.id === placement(state, prior)) await this.move(api, prior, null);
+          state.managedPins = state.managedPins?.filter(t => t !== prior);
           state.linked = state.linked.filter(t => t !== prior);
         }
         if (target.kind === 'dm') state.ownerDm = id;
@@ -176,6 +199,7 @@ export class DesktopLinks {
 
   private async forget(state: LinkState, target: DesktopTarget, id: string) {
     state.linked = state.linked.filter(t => t !== id);
+    state.managedPins = state.managedPins?.filter(t => t !== id);
     state.linking = state.linking?.filter(t => t !== id);
     if (target.kind === 'dm' && !state.ignored.includes(id)) state.ignored.push(id);
     if (state.ownerDm === id) delete state.ownerDm;
@@ -186,7 +210,7 @@ export class DesktopLinks {
   private async move(api: DesktopApi, id: string, sectionId: string | null) {
     const current = (await api.read(id)).section?.id ?? null;
     if (current === sectionId) return;
-    if (current !== (sectionId ? null : (await this.state()).section)) throw new Error('Desktop placement changed');
+    if (current !== (sectionId ? null : placement(await this.state(), id))) throw new Error('Desktop placement changed');
     await api.move(id, sectionId);
     if (((await api.read(id)).section?.id ?? null) !== sectionId) throw new Error('Desktop placement not confirmed');
   }
