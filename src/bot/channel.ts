@@ -39,7 +39,8 @@ import {
   COMPLETION_REMINDER_THRESHOLD_MS,
   maybeSendCompletionReminder,
 } from './completion-reminder';
-import { tryHandleCommand, type Controls } from '../commands';
+import { desktopFor } from '../session/desktop-link';
+import { isDesktopCommand, tryHandleCommand, type Controls } from '../commands';
 import { ensureBotRegistrySelfRegistration } from '../config/bot-registry-service';
 import type { AppConfig } from '../config/schema';
 import { isCodexEditedMessageRestartEnabled } from '../config/profile-schema';
@@ -1738,6 +1739,9 @@ export async function startChannel(deps: StartChannelDeps): Promise<BridgeChanne
                   },
                   now: Date.now(),
                 });
+                if (prepared.ok && await desktopFor(controls)?.checkResume(
+                  prepared.prepared.threadId, prepared.prepared.cwdRealpath,
+                )) return { ok: false };
                 return prepared.ok
                   ? {
                       ok: true as const,
@@ -2485,6 +2489,7 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
     controls,
   });
   if (handled) {
+    if (isDesktopCommand(emsg)) return;
     const dropped = pending.cancel(scope);
     // R4-B3: clean reaction side-state (meta/tracker/context) for dropped
     // units — the queue released their WorkLease, but reaction entries in the
@@ -2779,6 +2784,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     }
   }
 
+  const desktop = desktopFor(controls, channel.botIdentity?.name);
   const startFlow = (
     stage: 'submit' | 'startup-retry',
     reuseDecision?: PromptSessionDecision,
@@ -2810,6 +2816,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       });
     }
     return startRunFlow({
+      ...(desktop ? { checkDesktopResume: desktop.checkResume.bind(desktop) } : {}),
       scopeId: scope,
       scope: scopeContext,
       prompt,
@@ -2886,6 +2893,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
   }
 
   const { execution, cwdRealpath: cwd } = flow;
+  let recordedThread: string | undefined;
   const agentStartedAt = Date.now();
   let activeFlow = flow;
   const promptAdmissions = flow.promptSession ? [flow.promptSession.admission] : [];
@@ -3064,6 +3072,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       });
     }
     if (evt.type === 'system' && evt.threadId) {
+      recordedThread = evt.threadId;
       log.info('session', 'set-thread', { threadId: evt.threadId });
     }
   };
@@ -3523,6 +3532,31 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       activePolicyFingerprints.delete(scope);
     }
     scheduleWorkingReactionCleanup(channel, lastMsg.messageId, reactionPromise);
+    // Resolve only persisted identifiers. No model turn or Feishu delivery is retried on failure.
+    if (desktop && recordedThread && sessionCatalog && (mode !== 'topic' || threadId)) {
+      const identity = {
+        agentId: 'codex' as const,
+        scopeId: scope,
+        cwdRealpath: activeFlow.cwdRealpath,
+        policyFingerprint: activeFlow.policy.policyFingerprint,
+      };
+      const ownerDm = firstMsg.chatType === 'p2p' && controls.botOwnerId === firstMsg.senderId;
+      if ((ownerDm || firstMsg.chatType === 'group') &&
+          sessionCatalog.activeFor(identity)?.threadId === recordedThread) {
+        void desktop.apply('observe', {
+          identity, threadId: recordedThread,
+          isCurrent: async () => {
+            const current = await commandSessionCatalogIdentity({
+              msg: firstMsg, scope, mode, workspaces, controls, access: accessDecision,
+            });
+            return !!current && current.cwdRealpath === identity.cwdRealpath &&
+              current.policyFingerprint === identity.policyFingerprint &&
+              sessionCatalog.activeFor(current)?.threadId === recordedThread;
+          },
+          kind: ownerDm ? 'dm' : mode === 'topic' ? 'topic' : 'group',
+        }).catch(() => log.warn('desktop', 'link-not-confirmed', {}));
+      }
+    }
   }
 }
 

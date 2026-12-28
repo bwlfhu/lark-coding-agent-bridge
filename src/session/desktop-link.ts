@@ -1,0 +1,193 @@
+import { createHash } from 'node:crypto';
+import { readFile, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import type { Controls } from '../commands';
+import { resolveAppPaths } from '../config/app-paths';
+import { writeFileAtomic } from '../platform/atomic-write';
+import { sessionCatalogKey, type SessionCatalogIdentity } from './catalog';
+import { desktopConnection, type DesktopApi, type DesktopConnection } from './desktop-rpc';
+
+export interface DesktopTarget {
+  identity: SessionCatalogIdentity;
+  threadId?: string;
+  kind: 'dm' | 'topic' | 'group';
+  isCurrent?: () => Promise<boolean>;
+}
+export type DesktopAction = 'link' | 'unlink' | 'status' | 'observe';
+
+interface LinkState {
+  section?: string;
+  ownerDm?: string;
+  linked: string[];
+  linking?: string[];
+  ignored: string[];
+  pending: Record<string, string>;
+}
+
+const mismatch = '工作目录不一致。请先核对飞书与桌面工作区，或使用 /new 另开会话。';
+const unavailable = '无法核对已接入的桌面会话，已暂停续聊。请稍后重试或检查桌面连接。';
+const manual = '该会话已在其他分组或已手动置顶，保留原位置。';
+const waiting = '已等待接入，下一次实际任务创建会话后生效。';
+const queue = new Map<string, Promise<void>>();
+
+// The daemon owns the profile lock. Serialize state changes across simultaneous topics.
+function serialized<T>(path: string, work: () => Promise<T>): Promise<T> {
+  const next = (queue.get(path) ?? Promise.resolve()).then(work);
+  const tail = next.then(() => {}, () => {});
+  queue.set(path, tail);
+  void tail.then(() => { if (queue.get(path) === tail) queue.delete(path); });
+  return next;
+}
+
+async function jsonOr<T>(path: string, fallback: T): Promise<T> {
+  try { return JSON.parse(await readFile(path, 'utf8')) as T; }
+  catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    throw err;
+  }
+}
+
+export function desktopFor(controls: Controls, botName?: string): DesktopLinks | undefined {
+  const cfg = controls.profileConfig;
+  if (cfg.agentKind !== 'codex' || !cfg.codex?.binaryPath) return;
+  const { profileDir } = resolveAppPaths({ rootDir: dirname(controls.configPath), profile: controls.profile });
+  const home = resolve(cfg.codex.codexHome || (cfg.codex.inheritCodexHome === false
+    ? join(profileDir, 'codex-home') : process.env.CODEX_HOME || join(homedir(), '.codex')));
+  return new DesktopLinks(profileDir, cfg.accounts.app.id, home, botName || controls.profile,
+    desktopConnection(cfg.codex.binaryPath, home));
+}
+
+export class DesktopLinks {
+  private readonly path: string;
+  constructor(
+    private readonly dir: string,
+    private readonly appId: string,
+    private readonly home: string,
+    private readonly botName: string,
+    private readonly connect: DesktopConnection,
+  ) {
+    const key = createHash('sha256').update(JSON.stringify([appId, home])).digest('hex');
+    this.path = join(dir, 'desktop-links-' + key + '.json');
+  }
+
+  private async state(): Promise<LinkState> {
+    const store = await jsonOr(this.path, {
+      appId: this.appId, home: this.home, linked: [] as string[], ignored: [] as string[], pending: {},
+    });
+    if (store.appId !== this.appId || store.home !== this.home) {
+      throw new Error('Desktop link storage belongs to another profile or Codex home');
+    }
+    return store;
+  }
+
+  private save(state: LinkState) {
+    return writeFileAtomic(this.path, JSON.stringify({ ...state, appId: this.appId, home: this.home }) + '\n', { mode: 0o600 });
+  }
+
+  // Called after resolving the real resume target, before spawning exec resume -C.
+  async checkResume(threadId: string, cwd: string): Promise<string | undefined> {
+    try {
+      const state = await this.state();
+      if (!state.linked.includes(threadId) && !state.linking?.includes(threadId)) return;
+      const thread = await this.connect(api => api.read(threadId));
+      if (await realpath(thread.cwd) !== cwd) return mismatch;
+    } catch { return unavailable; }
+  }
+
+  async apply(action: DesktopAction, target: DesktopTarget, title = ''): Promise<string> {
+    const key = sessionCatalogKey(target.identity);
+    const id = target.threadId;
+    return serialized(this.path, async () => {
+      const state = await this.state();
+      const pending = Object.hasOwn(state.pending, key);
+      if (!id) {
+        if (action === 'link') state.pending[key] = title;
+        if (action === 'unlink') delete state.pending[key];
+        if (action === 'link' || action === 'unlink') await this.save(state);
+        return Object.hasOwn(state.pending, key) ? waiting : '没有需要接入的当前会话。';
+      }
+      const known = state.linked.includes(id);
+      const retry = state.linking?.includes(id);
+      const stale = async () => target.isCurrent && !await target.isCurrent();
+      if (action === 'observe' && !pending && !retry) {
+        if (known || target.kind !== 'dm' || state.ignored.includes(id)) return '';
+        const preferences = await jsonOr(join(this.dir, 'desktop.json'), { autoLinkOwnerDm: false });
+        if (preferences.autoLinkOwnerDm !== true) return '';
+      }
+      if (action === 'unlink' && !known && !retry) {
+        await this.forget(state, target, id);
+        return '未接入。已取消等待，保留原会话。';
+      }
+      if (await stale()) return '当前会话已切换，请重新确认。';
+      return this.connect(async api => {
+        const thread = await api.read(id);
+        const placed = !!state.section && thread.section?.id === state.section;
+        if (action === 'unlink') {
+          if (placed) await this.move(api, id, null);
+          await this.forget(state, target, id);
+          return thread.section && !placed ? manual : '已解除桌面关联，保留原会话和工作区。';
+        }
+        if (await realpath(thread.cwd) !== target.identity.cwdRealpath) return mismatch;
+        if (thread.section && !placed) return manual;
+        if (action === 'status') {
+          if (pending && !placed) return waiting;
+          return (placed ? '已接入' : '未接入') + ' Codex 桌面端，工作目录一致。';
+        }
+        if (!state.section || (!placed && !await api.hasSection(state.section))) {
+          state.section = await api.createSection(this.botName);
+          await this.save(state);
+        }
+        const label = title || state.pending[key] || (target.kind === 'dm' ? '本人单聊' :
+          (target.kind === 'topic' ? '话题 ' : '群聊 ') + id.slice(-6));
+        if (await stale()) return '当前会话已切换，请重新确认。';
+        if (!thread.name) await api.name(id, this.botName + ' · ' + label);
+        // Persist intent before an RPC whose reply can be lost after the move commits.
+        if (!placed) {
+          if (!retry) {
+            (state.linking ??= []).push(id);
+            await this.save(state);
+          }
+          await this.move(api, id, state.section);
+        }
+        state.linking = state.linking?.filter(t => t !== id);
+        if (await stale()) {
+          if (!placed && (await api.read(id)).section?.id === state.section) await this.move(api, id, null);
+          await this.save(state);
+          return '当前会话已切换，请重新确认。';
+        }
+        if (!known) state.linked.push(id);
+        state.ignored = state.ignored.filter(t => t !== id);
+        delete state.pending[key];
+        const prior = state.ownerDm;
+        // Keep the old DM pointer until cleanup succeeds. The persisted linking
+        // intent lets a subsequent observation retry after a lost response.
+        if (target.kind === 'dm' && prior && prior !== id && state.linked.includes(prior)) {
+          const old = await api.read(prior);
+          if (old.section?.id === state.section) await this.move(api, prior, null);
+          state.linked = state.linked.filter(t => t !== prior);
+        }
+        if (target.kind === 'dm') state.ownerDm = id;
+        await this.save(state);
+        return '已接入 Codex 桌面端，工作目录一致。';
+      });
+    });
+  }
+
+  private async forget(state: LinkState, target: DesktopTarget, id: string) {
+    state.linked = state.linked.filter(t => t !== id);
+    state.linking = state.linking?.filter(t => t !== id);
+    if (target.kind === 'dm' && !state.ignored.includes(id)) state.ignored.push(id);
+    if (state.ownerDm === id) delete state.ownerDm;
+    delete state.pending[sessionCatalogKey(target.identity)];
+    await this.save(state);
+  }
+
+  private async move(api: DesktopApi, id: string, sectionId: string | null) {
+    const current = (await api.read(id)).section?.id ?? null;
+    if (current === sectionId) return;
+    if (current !== (sectionId ? null : (await this.state()).section)) throw new Error('Desktop placement changed');
+    await api.move(id, sectionId);
+    if (((await api.read(id)).section?.id ?? null) !== sectionId) throw new Error('Desktop placement not confirmed');
+  }
+}

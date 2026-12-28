@@ -21,6 +21,29 @@ afterEach(async () => {
 });
 
 describe('IM run flow', () => {
+  it('checks the chosen Codex id before spawning and releases the reservation on a desktop mismatch', async () => {
+    const h = await createHarness({ defaultWorkspace: true });
+    h.profileConfig.agentKind = 'codex';
+    const input = {
+      scopeId: 'room', scope: { source: 'im' as const, chatId: 'room', actorId: 'owner' },
+      prompt: 'work', attachments: [], access: { ok: true as const, reason: 'owner' as const },
+      capability: codexCapability(h.profileConfig), profileConfig: h.profileConfig,
+      sessions: h.sessions, workspaces: h.workspaces, executor: h.executor, now: 1000,
+      sessionCatalog: h.sessionCatalog,
+    };
+    const checkDesktopResume = vi.fn(async () => 'directory changed');
+    const lookup = vi.spyOn(h.sessionCatalog, 'activeFor').mockImplementation(identity => ({
+      ...identity, key: 'test', status: 'active', threadId: 'saved', updatedAt: 1000,
+    }));
+    for (let i = 0; i < 2; i++) {
+      const result = await startRunFlow({ ...input, checkDesktopResume });
+      expect(result).toMatchObject({ ok: false, rejectReason: { code: 'desktop-workspace-unavailable' } });
+    }
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(checkDesktopResume).toHaveBeenCalledWith('saved', await realpath(h.tmp.workspace));
+    expect(h.agent.runOptions).toEqual([]);
+  });
+
   it('forwards saved Codex tuning through the IM run flow into the adapter', async () => {
     const h = await createHarness({ defaultWorkspace: true });
     h.profileConfig.agentKind = 'codex';

@@ -33,6 +33,7 @@ import type { SessionStore } from '../session/store';
 import type { WorkspaceStore } from '../workspace/store';
 
 export interface StartRunFlowInput {
+  checkDesktopResume?: (threadId: string, cwd: string) => Promise<string | undefined>;
   scopeId: string;
   scope: ScopeContext;
   prompt: string;
@@ -70,6 +71,7 @@ export type RunFlowRejectCode =
   | RunPolicyReject['rejectReason']['code']
   | RunRejectedCode
   | 'prompt-session-unavailable'
+  | 'desktop-workspace-unavailable'
   | 'pinned-restart-not-codex'
   | 'pinned-restart-cwd-changed'
   | 'pinned-restart-policy-changed'
@@ -481,6 +483,22 @@ export async function startRunFlow(input: StartRunFlowInput): Promise<StartRunFl
     }
   }
 
+  if (threadId && input.checkDesktopResume) {
+    const problem = await input.checkDesktopResume(threadId, workspace.cwdRealpath)
+      .catch(() => '无法核对桌面工作区，已暂停续聊。');
+    if (problem || reservation.signal.aborted) {
+      promptSessionContext?.admission.finishWithoutIdentifier();
+      reservation.release();
+      return {
+        ok: false,
+        rejectReason: {
+          code: reservation.signal.aborted ? 'run-interrupted' : 'desktop-workspace-unavailable',
+          userVisible: problem ?? '当前任务已中断。',
+        },
+        workspace,
+      };
+    }
+  }
   let execution: RunExecution;
   try {
     execution = await input.executor.submit({

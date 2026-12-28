@@ -314,6 +314,9 @@ troubleshooting boundary.
 | `/ws save <name>` | Save the current working directory as a named workspace |
 | `/ws use <name>` | Switch to a named workspace |
 | `/ws remove <name>` | Delete a named workspace |
+| `/desktop link [title]` | Codex bot owner only. Place this original thread in a desktop section named for the bot, preserving existing titles |
+| `/desktop unlink` | Remove the managed placement or pending link, keeping history and projects |
+| `/desktop status` | Check the current link and working directory |
 | `/resume` | Resume compatible history for the same agent, working directory, and permission mode |
 | `/status` | Show profile, agent, working directory, session, lark-cli identity, and run state |
 | `/config` | Adjust presentation preferences, access settings, and lark-cli identity policy |
@@ -333,6 +336,12 @@ troubleshooting boundary.
 | `/reconnect` | Force a WebSocket reconnect |
 | `/doctor [description]` | Run low-sensitive diagnostics |
 | `/help` | Help card |
+
+#### Codex desktop links
+
+Use the same local Codex home and a CLI supporting `thread/section/move`. Mention the bot where required. Link the shared group session or just the current topic. When no thread exists, link waits for the first run with the same workspace and policy. Reload the desktop list if necessary. Desktop replies are not relayed to Feishu.
+
+Opt in to following the owner's current DM after a turn by setting `{"autoLinkOwnerDm":true}` in `~/.lark-channel/profiles/<profile>/desktop.json`. The default is off. Manual unlink persists for that thread. Keep the generated `desktop-links-*.json` private. Managed DM rotation respects manual pins and other sections. Linking preserves projects and paths. A linked resume pauses if its directory differs or cannot be verified. Check both workspaces or use `/new`. Avoid simultaneous turns.
 
 DMs do not require an @ mention. Groups and topic groups require `@bot` by default; `@all` is ignored. Cloud-doc comments in supported document types run when the bot is mentioned.
 

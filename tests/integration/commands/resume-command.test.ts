@@ -44,6 +44,25 @@ describe('agent-aware resume commands', () => {
     await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
   });
 
+  it('keeps desktop actions owner-only, including when an admin has chat access', async () => {
+    const h = await createHarness('codex');
+    h.controls.botOwnerId = 'another-owner';
+    expect(await h.run('/desktop link')).toBe(true);
+    expect(lastMarkdown(h.channel)).toContain('仅机器人所有者');
+    h.controls.botOwnerId = 'ou-user';
+    await h.run('/desktop link', { chatMode: 'topic' });
+    expect(lastMarkdown(h.channel)).toContain('无法确认话题');
+    Object.assign(h.channel, { getChatMode: vi.fn().mockRejectedValue(new Error('unavailable')) });
+    await h.run('/desktop link', { chatMode: 'group' });
+    expect(lastMarkdown(h.channel)).toContain('无法确认群类型');
+    await h.run('/desktop link', { withCatalogIdentity: false });
+    expect(lastMarkdown(h.channel)).toContain('无法确认当前会话');
+    await h.run('/desktop link');
+    expect(lastMarkdown(h.channel)).toContain('等待接入');
+    await h.run('/desktop unlink');
+    expect(lastMarkdown(h.channel)).toContain('没有需要接入');
+  });
+
   it('archives only the current catalog entry when starting a new conversation', async () => {
     const h = await createHarness('claude');
     h.catalog.upsertActive({ ...h.identity, sessionId: 'sess-current', now: 1000 });
@@ -363,7 +382,7 @@ async function createHarness(
   ): Promise<boolean> =>
     tryHandleCommand({
       channel: channel as unknown as CommandContext['channel'],
-      msg: message(content),
+      msg: runOptions.chatMode === 'group' ? { ...message(content), chatType: 'group' } : message(content),
       scope: 'chat-1',
       chatMode: runOptions.chatMode ?? 'p2p',
       sessions,

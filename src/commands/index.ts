@@ -56,6 +56,7 @@ import {
   type BotRegistry,
   type BotRegistryEntry,
 } from '../config/bot-registry';
+import { desktopFor } from '../session/desktop-link';
 import { effectiveLarkCliIdentity } from '../config/profile-schema';
 import { resolveAppPaths } from '../config/app-paths';
 import { accessToClaudePermissionMode } from '../config/permissions';
@@ -71,6 +72,7 @@ import {
   canUseDm,
   canUseGroup,
   isBotAdmin,
+  isCreator,
   type AccessDecision,
   type OwnerRefreshState,
   type RuntimeControls,
@@ -320,12 +322,56 @@ function resolveCommandGate(
   return { ok: true, reason: 'allowed-admin' };
 }
 
+// Display-only commands must not cancel the pending message batch.
+export function isDesktopCommand(msg: NormalizedMessage): boolean {
+  return /^\/desktop(?:\s|$)/.test(commandContent(msg).trim());
+}
+
+async function handleDesktop(args: string, ctx: CommandContext): Promise<string> {
+  if (ctx.fromCardAction || !isCreator(ctx.controls, ctx.msg.senderId)) {
+    return '仅机器人所有者可在聊天中管理桌面接入。';
+  }
+  if (ctx.chatMode === 'topic' && !ctx.msg.threadId) {
+    return '无法确认话题，请在目标话题内重试。';
+  }
+  // ChatModeCache falls back to group on errors. Never widen a missing topic to the whole chat.
+  if (ctx.msg.chatType === 'group' && !ctx.msg.threadId &&
+      await ctx.channel.getChatMode(ctx.msg.chatId).catch(() => undefined) !== 'group') {
+    return '无法确认群类型，请在目标话题或普通群内重试。';
+  }
+  const desktop = desktopFor(ctx.controls, ctx.channel.botIdentity?.name);
+  if (!desktop) return '当前机器人未配置 Codex 桌面接入。';
+  const identity = ctx.sessionCatalogIdentity;
+  if (!identity || identity.agentId !== 'codex' || !ctx.sessionCatalog) {
+    return '无法确认当前会话，请检查工作区设置。';
+  }
+  const [action = 'status', ...rest] = args ? args.split(/\s+/) : [];
+  const title = rest.join(' ');
+  if ((action !== 'link' && action !== 'unlink' && action !== 'status') ||
+    (title && action !== 'link') || title.length > 60 || /[\x00-\x1f]/.test(title)) {
+    return '用法：/desktop link [简短标题]、/desktop unlink、/desktop status';
+  }
+  try {
+    return await desktop.apply(action, {
+      identity,
+      threadId: ctx.sessionCatalog.activeFor(identity)?.threadId,
+      kind: ctx.msg.chatType === 'p2p' ? 'dm' : ctx.chatMode === 'topic' ? 'topic' : 'group',
+    }, title);
+  } catch {
+    return '桌面接入未确认，请检查本机 Codex 后重试。飞书会话已保留。';
+  }
+}
+
 export async function tryHandleCommand(ctx: CommandContext): Promise<boolean> {
   const trimmed = commandContent(ctx.msg).trim();
   if (!trimmed.startsWith('/')) return false;
   const parts = trimmed.split(/\s+/);
   const cmd = parts[0] ?? '';
   const args = parts.slice(1).join(' ');
+  if (cmd === '/desktop') {
+    await reply(ctx, await handleDesktop(args, ctx));
+    return true;
+  }
   const h = handlers[cmd];
   if (!h) return false;
 

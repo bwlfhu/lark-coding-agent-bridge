@@ -305,6 +305,9 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 | `/ws save <name>` | 把当前工作目录保存为命名工作空间 |
 | `/ws use <name>` | 切换到命名工作空间 |
 | `/ws remove <name>` | 删除命名工作空间 |
+| `/desktop link [标题]` | 仅 Codex 机器人所有者。把当前原会话放入以机器人命名的桌面分组。有手工标题时保留原名 |
+| `/desktop unlink` | 解除关联或取消等待，保留上下文和项目 |
+| `/desktop status` | 检查当前接入状态和工作目录 |
 | `/resume` | 恢复同 agent、工作目录、权限模式兼容的历史会话 |
 | `/status` | 查看 profile、agent、工作目录、会话、lark-cli 身份和运行状态 |
 | `/config` | 调整展示偏好、访问控制和 lark-cli 身份策略 |
@@ -324,6 +327,14 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 | `/reconnect` | 强制 WebSocket 重连 |
 | `/doctor [描述]` | 执行低敏诊断 |
 | `/help` | 帮助卡片 |
+
+#### Codex 桌面会话接入
+
+Bridge 和桌面端需使用同一台机器上的同一 Codex 主目录，CLI 需支持 `thread/section/move`。在目标会话内发送命令，按群设置 @ 机器人。普通群管理当前共享会话，话题群只管理当前话题。没有线程时，link 等待本工作区和策略下的下一次实际任务。其他话题不会继承。命令只管理显示，不把桌面消息发回飞书。桌面端可能需要重新加载列表。
+
+在对应 profile 目录（默认 `~/.lark-channel/profiles/<profile>/`）创建 `desktop.json`，写入 `{"autoLinkOwnerDm":true}` 可在本人单聊完成一轮后自动接入当前线程。默认关闭。手动 unlink 对该线程持续有效。单聊换线程时只移除原先由 Bridge 管理的私聊位置，保留手动置顶或移到其他组的会话。不要编辑或复制自动维护的 `desktop-links-*.json`。
+
+接入不会更改工作目录或项目。已接入的线程续聊前会校验目录，目录不一致或无法验证时暂停，核对后再续聊或使用 `/new`。两端请交替操作。
 
 私聊不需要 @。群和话题群默认必须 `@bot`；`@all` 会被忽略。支持的云文档评论里 @bot 就会触发回复。
 

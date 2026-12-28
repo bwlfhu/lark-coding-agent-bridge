@@ -1,0 +1,161 @@
+import { mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DesktopLinks, type DesktopTarget } from '../../../src/session/desktop-link';
+import { desktopConnection, type DesktopApi, type DesktopThread } from '../../../src/session/desktop-rpc';
+
+describe('Codex desktop session links', () => {
+  let root: string, api: DesktopApi, a: DesktopTarget, b: DesktopTarget;
+  const threads = new Map<string, DesktopThread>();
+  const links = () => new DesktopLinks(root, 'app', root, 'Bot', use => use(api));
+
+  beforeEach(async () => {
+    root = await realpath(await mkdtemp(join(tmpdir(), 'desktop-links-')));
+    threads.clear();
+    for (const id of ['a', 'b']) threads.set(id, { id, cwd: root, name: null, section: null });
+    const identity = { scopeId: 'chat:one', agentId: 'codex' as const, cwdRealpath: root, policyFingerprint: 'one' };
+    a = { identity, kind: 'topic', threadId: 'a' };
+    b = { identity: { ...identity, scopeId: 'chat:two' }, kind: 'topic', threadId: 'b' };
+    api = {
+      read: vi.fn(async (id: string) => ({ ...threads.get(id)! })),
+      hasSection: vi.fn(async () => true),
+      createSection: vi.fn(async () => 'managed'),
+      move: vi.fn(async (id: string, section: string | null) => {
+        threads.get(id)!.section = section ? { id: section } : null;
+      }),
+      name: vi.fn(async (id: string, title: string) => { threads.get(id)!.name = title; }),
+    };
+  });
+  afterEach(async () => { await rm(root, { recursive: true, force: true }); });
+
+  it('selects one topic even at a shared cwd and survives restart without duplicate moves', async () => {
+    await links().apply('link', a, 'Review');
+    await links().apply('link', a);
+    expect(threads.get('a')).toMatchObject({ section: { id: 'managed' }, name: 'Bot · Review', cwd: root });
+    expect(threads.get('b')?.section).toBeNull();
+    expect(await links().apply('status', a)).toContain('已接入');
+    expect(api.move).toHaveBeenCalledTimes(1);
+    await links().apply('unlink', a);
+    await links().apply('unlink', a);
+    await links().apply('observe', a);
+    expect(threads.get('a')?.section).toBeNull();
+    expect(api.move).toHaveBeenCalledTimes(2);
+    expect((await stat(join(root, (await readdir(root)).find(name => name.startsWith('desktop-links-'))!))).mode & 0o777).toBe(0o600);
+  });
+
+  it('serializes two concurrent topics and protects manual placement and names', async () => {
+    threads.get('a')!.name = 'User title';
+    await Promise.all([links().apply('link', a), links().apply('link', b)]);
+    expect(api.createSection).toHaveBeenCalledTimes(1);
+    expect(threads.get('a')?.name).toBe('User title');
+    threads.get('a')!.section = { id: 'Pinned' };
+    await links().apply('unlink', a);
+    await links().apply('link', a);
+    expect(threads.get('a')?.section?.id).toBe('Pinned');
+    expect(threads.get('b')?.section?.id).toBe('managed');
+  });
+
+  it('matches a pending link only by complete identity and supports cancellation', async () => {
+    const empty = { ...a, threadId: undefined };
+    await links().apply('link', empty, 'Before first turn');
+    await links().apply('observe', b);
+    await links().apply('observe', { ...a, identity: { ...a.identity, policyFingerprint: 'other' } });
+    expect(api.read).not.toHaveBeenCalled();
+    await links().apply('observe', a);
+    expect(threads.get('a')?.name).toBe('Bot · Before first turn');
+    await links().apply('link', { ...b, threadId: undefined });
+    await links().apply('unlink', { ...b, threadId: undefined });
+    await links().apply('observe', b);
+    expect(threads.get('b')?.section).toBeNull();
+  });
+
+  it('activates only the current owner DM when opted in and respects explicit unlink', async () => {
+    const dm = { ...a, kind: 'dm' as const };
+    await links().apply('observe', dm);
+    expect(api.read).not.toHaveBeenCalled();
+    await writeFile(join(root, 'desktop.json'), '{"autoLinkOwnerDm":true}');
+    await links().apply('observe', dm);
+    await links().apply('observe', b);
+    expect(threads.get('a')?.section?.id).toBe('managed');
+    expect(threads.get('b')?.section).toBeNull();
+    const next = { ...dm, threadId: 'b' };
+    await links().apply('observe', next);
+    expect(threads.get('a')?.section).toBeNull();
+    expect(threads.get('b')?.section?.id).toBe('managed');
+    await links().apply('unlink', next);
+    await links().apply('observe', next);
+    expect(threads.get('b')?.section).toBeNull();
+  });
+
+  it('fails closed for mismatched linked paths and transport errors without blocking other threads', async () => {
+    await links().apply('link', a);
+    expect(await links().checkResume('a', root)).toBeUndefined();
+    threads.get('a')!.cwd = await realpath(tmpdir());
+    expect(await links().checkResume('a', root)).toContain('工作目录不一致');
+    expect(await links().apply('link', a)).toContain('工作目录不一致');
+    vi.mocked(api.read).mockRejectedValue(new Error('service unavailable'));
+    expect(await links().checkResume('a', root)).toContain('已暂停');
+    expect(await links().checkResume('b', root)).toBeUndefined();
+  });
+
+  it('isolates app and home changes from previous links', async () => {
+    await links().apply('link', a);
+    const other = new DesktopLinks(root, 'other', root, 'Other', use => use(api));
+    const moved = new DesktopLinks(root, 'app', join(root, 'new'), 'Bot', use => use(api));
+    vi.mocked(api.read).mockRejectedValue(new Error('must not read previous identity'));
+    expect(await other.checkResume('a', root)).toBeUndefined();
+    expect(await moved.checkResume('b', root)).toBeUndefined();
+  });
+
+  it('can undo a move committed before the transport fails', async () => {
+    vi.mocked(api.move).mockImplementationOnce(async id => {
+      threads.get(id)!.section = { id: 'managed' };
+      throw new Error('reply lost');
+    });
+    await expect(links().apply('link', a)).rejects.toThrow('reply lost');
+    await links().apply('unlink', a);
+    expect(threads.get('a')!.section).toBeNull();
+  });
+
+  it('retries old DM cleanup after a lost RPC without creating another thread', async () => {
+    await links().apply('link', { ...a, kind: 'dm' });
+    const realRead = api.read;
+    const failing: DesktopApi = {
+      ...api, read: async id => {
+        if (id === 'a') throw new Error('offline');
+        return realRead(id);
+      },
+    };
+    const offline = new DesktopLinks(root, 'app', root, 'Bot', use => use(failing));
+    await expect(offline.apply('link', { ...b, kind: 'dm' })).rejects.toThrow('offline');
+    await links().apply('observe', { ...b, kind: 'dm' });
+    expect(threads.get('a')!.section).toBeNull();
+    expect(threads.get('b')!.section?.id).toBe('managed');
+  });
+
+  it('recreates a manually deleted section only on a new link', async () => {
+    await links().apply('link', a);
+    threads.get('a')!.section = null;
+    vi.mocked(api.hasSection).mockResolvedValue(false);
+    vi.mocked(api.createSection).mockResolvedValue('replacement');
+    await links().apply('observe', a);
+    expect(threads.get('a')!.section).toBeNull();
+    await links().apply('link', a);
+    expect(threads.get('a')!.section?.id).toBe('replacement');
+  });
+
+  it('rechecks current binding when the workspace changes during automatic DM linking', async () => {
+    await writeFile(join(root, 'desktop.json'), '{"autoLinkOwnerDm":true}');
+    await links().apply('link', { ...a, kind: 'dm' });
+    const isCurrent = vi.fn(async () => false).mockResolvedValueOnce(true);
+    await links().apply('observe', { ...b, kind: 'dm', isCurrent });
+    expect(isCurrent).toHaveBeenCalledTimes(2);
+    expect(threads.get('a')!.section?.id).toBe('managed');
+    expect(threads.get('b')!.section).toBeNull();
+  });
+
+  it('rejects an unavailable binary instead of hanging', async () => {
+    await expect(desktopConnection(join(root, 'missing'), root, 200)(client => client.read('a'))).rejects.toThrow();
+  });
+});
