@@ -11,7 +11,16 @@ A lightweight bot that bridges Feishu / Lark messenger with your local Claude Co
 
 Based on KeepSilenceQP `0.7.1-qp.4`, preserving streaming-card recovery, Codex final-reply handling and group-prompt session binding, with the **DeepSeek Harness (DSH)** backend selectively adapted from RoverTang. Claude Code, Codex and DSH retain separate session identities. Interrupted tasks are never automatically replayed.
 
-Install beta.2 with `npm install -g @bwlfhu/lark-channel-bridge@0.8.3-beta.2`. The optional Desktop transport connects Feishu to the official DeepSeek Harness Electron application and official Computer Use, with shared desktop sessions, screenshot delivery and in-chat approval cards. See the [beta.2 release notes](docs/releases/0.8.3-beta.2.md) and [Desktop runbook](docs/runbooks/dsh-desktop.md). It includes [beta.1 completion reminders](docs/releases/0.8.3-beta.1.md) for Codex/Claude; DSH reminder judging remains disabled. The upstream integration history below is retained for provenance.
+### Stable release 0.8.4
+
+```sh
+npm install -g @bwlfhu/lark-channel-bridge@0.8.4
+lark-channel-bridge --version
+```
+
+Set a shared workspace for a Feishu topic group while keeping separate conversation histories. Codex users can link selected sessions to the desktop and browse them from a single local page. This release also includes [interactive questions for Codex and Claude](docs/runbooks/ask-user.md), completion reminders, and [DeepSeek Harness Desktop support](docs/runbooks/dsh-desktop.md).
+
+See the [release notes and upgrade instructions](docs/releases/0.8.4.md).
 
 ### Upstream integration record
 

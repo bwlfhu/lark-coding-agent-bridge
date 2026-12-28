@@ -11,11 +11,16 @@
 
 本仓库基于 KeepSilenceQP `0.7.1-qp.4`，保留流式卡片恢复、Codex 最终回复处理和群提示词会话绑定，并选择性移植 RoverTang 的 **DeepSeek Harness（DSH）** 后端。支持 Claude Code、Codex、DSH 三种独立后端，不会自动重放中断的任务。
 
-使用 `npm install -g @bwlfhu/lark-channel-bridge@0.8.3-beta.2` 安装 beta.2。新增连接官方 **DeepSeek Harness Desktop + Computer Use** 的可选桌面模式，飞书任务和本机 Electron 共用桌面会话，可回传截图并在飞书回答授权卡片。详见 [beta.2 更新说明](docs/releases/0.8.3-beta.2.md) 和 [桌面部署说明](docs/runbooks/dsh-desktop.md)。同时包含 [beta.1 完成提醒](docs/releases/0.8.3-beta.1.md)：Codex/Claude 群聊长任务完成后可由模型判断是否原生 @ 提问人；DSH judge 继续停用。以下上游集成记录保留作来源追溯。
+### 0.8.4 正式版
 
-`0.8.3-beta.4` 为 Codex / Claude 加入等待飞书回答的 MCP `ask_user` 工具，支持选项、多选、补充文字和取消。首次使用运行 `lark-channel-bridge setup-interactions --profile <name>` 为原应用增加卡片回调。详见 [ask_user 使用说明](docs/runbooks/ask-user.md)。
+```sh
+npm install -g @bwlfhu/lark-channel-bridge@0.8.4
+lark-channel-bridge --version
+```
 
-`0.8.3-beta.5` 支持 10 分钟超时后自动采用明确的推荐选项并继续任务；卡片会提前说明，已回答内容保持不变，主动取消/停止不当作同意。
+话题群可统一设置工作区，每个话题保留独立上下文。Codex 支持按需接入桌面端，并可通过一个本地入口浏览已接入会话。本版还包含 [Codex 和 Claude 互动提问](docs/runbooks/ask-user.md)、群聊长任务完成提醒，以及 [DeepSeek Harness 桌面接入](docs/runbooks/dsh-desktop.md)。
+
+详见 [0.8.4 更新说明与升级步骤](docs/releases/0.8.4.md)。
 
 ### 上游集成记录
 

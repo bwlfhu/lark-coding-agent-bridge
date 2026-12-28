@@ -1,6 +1,10 @@
 # 自有维护分支
 
-维护仓库：<https://github.com/bwlfhu/lark-coding-agent-bridge>。CLI 仍为 `lark-channel-bridge`；npm 包为 `@bwlfhu/lark-channel-bridge`，首个整合版本为 `0.8.0-allcam.1`，最新 beta 为 `0.8.3-beta.3`。使用 `npm install -g @bwlfhu/lark-channel-bridge@0.8.3-beta.3` 安装 beta。
+维护仓库为 <https://github.com/bwlfhu/lark-coding-agent-bridge>。CLI 命令为 `lark-channel-bridge`，正式版安装命令为 `npm install -g @bwlfhu/lark-channel-bridge@0.8.4`。
+
+## 0.8.4 正式版
+
+本版汇总了 0.8.2 之后的桌面接入、群工作区、交互提问与完成提醒功能。详见 [更新说明](releases/0.8.4.md)。升级前请等待已有任务和队列清空，保留原有 profile 与会话文件。
 
 ## 0.8.3-beta.3 桌面停止修复
 
