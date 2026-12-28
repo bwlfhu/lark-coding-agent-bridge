@@ -71,6 +71,7 @@ interface FakeLarkChannel {
 const cleanups: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   sdkMock.channel = undefined;
   sdkMock.createLarkChannel.mockClear();
@@ -78,7 +79,32 @@ afterEach(async () => {
 });
 
 describe('topic message quote handling', () => {
+  it('keeps topic work and inherited directories when a disabled desktop command arrives', async () => {
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', undefined);
+    const h = await createHarness({ chatMode: 'topic', agentKind: 'codex', activatedPrompts: true });
+    const shared = join(await realpath(h.tmp.workspace), 'shared');
+    await mkdir(shared);
+    Object.assign(h.controls, { botOwnerId: 'ou_user', configPath: join(h.tmp.root, 'config.json') });
+    const observe = vi.spyOn(DesktopLinks.prototype, 'apply').mockResolvedValue('unexpected');
+    const send = (content: string, id: string, threadId: string) =>
+      h.channel.handlers.message?.(message({ content, messageId: id, rootId: id, parentId: id, threadId }));
+    try {
+      await startTestBridge(h);
+      await send('/ws set shared ' + shared, 'ws-set', 'topic-a');
+      await send('/ws use shared', 'ws-use', 'topic-a');
+      await send('start task', 'request', 'topic-b');
+      await send('/desktop link', 'legacy', 'topic-b');
+      expect(JSON.stringify(h.channel.sent)).toContain('桌面会话接入已关闭');
+      await waitFor(() => h.agent.runOptions.length === 1, 4000);
+      expect(h.agent.runOptions[0]?.cwd).toBe(shared);
+      expect(observe).not.toHaveBeenCalled();
+    } finally {
+      observe.mockRestore();
+    }
+  });
+
   it('keeps queued work, resolves the inherited cwd, and links from thread.started before the reply', async () => {
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', '1');
     const h = await createHarness({ chatMode: 'topic', agentKind: 'codex', activatedPrompts: true });
     const cwd = await realpath(h.tmp.workspace);
     const shared = join(cwd, 'shared');

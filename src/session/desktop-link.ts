@@ -3,6 +3,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Controls } from '../commands';
+import { codexDesktopEnabled } from '../config/codex-desktop';
 import { resolveAppPaths } from '../config/app-paths';
 import { writeFileAtomic } from '../platform/atomic-write';
 import { sessionCatalogKey, type SessionCatalogIdentity } from './catalog';
@@ -73,7 +74,7 @@ async function jsonOr<T>(path: string, fallback: T): Promise<T> {
 
 export function desktopFor(controls: Controls, botName?: string): DesktopLinks | undefined {
   const cfg = controls.profileConfig;
-  if (cfg.agentKind !== 'codex' || !cfg.codex?.binaryPath) return;
+  if (cfg.agentKind !== 'codex' || !cfg.codex?.binaryPath || !codexDesktopEnabled()) return;
   const { profileDir } = resolveAppPaths({ rootDir: dirname(controls.configPath), profile: controls.profile });
   const home = resolve(cfg.codex.codexHome || (cfg.codex.inheritCodexHome === false
     ? join(profileDir, 'codex-home') : process.env.CODEX_HOME || join(homedir(), '.codex')));

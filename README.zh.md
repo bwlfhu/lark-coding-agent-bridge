@@ -11,16 +11,16 @@
 
 本仓库基于 KeepSilenceQP `0.7.1-qp.4`，保留流式卡片恢复、Codex 最终回复处理和群提示词会话绑定，并选择性移植 RoverTang 的 **DeepSeek Harness（DSH）** 后端。支持 Claude Code、Codex、DSH 三种独立后端，不会自动重放中断的任务。
 
-### 0.8.4 正式版
+### 0.8.5 正式版
 
 ```sh
-npm install -g @bwlfhu/lark-channel-bridge@0.8.4
+npm install -g @bwlfhu/lark-channel-bridge@0.8.5
 lark-channel-bridge --version
 ```
 
-话题群可统一设置工作区，每个话题保留独立上下文。Codex 支持按需接入桌面端，并可通过一个本地入口浏览已接入会话。本版还包含 [Codex 和 Claude 互动提问](docs/runbooks/ask-user.md)、群聊长任务完成提醒，以及 [DeepSeek Harness 桌面接入](docs/runbooks/dsh-desktop.md)。
+本版默认关闭 Codex 桌面会话接入，避免从网页打开飞书线程后，桌面端长期占用该线程。工作区别名、话题群默认目录、单话题覆盖和历史会话均保留。[DeepSeek Harness 桌面模式](docs/runbooks/dsh-desktop.md) 不受影响。
 
-详见 [0.8.4 更新说明与升级步骤](docs/releases/0.8.4.md)。
+详见 [0.8.5 更新说明与升级步骤](docs/releases/0.8.5.md)。
 
 ### 上游集成记录
 
@@ -312,9 +312,6 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 | `/ws save <name>` | 把当前工作目录保存为命名工作空间 |
 | `/ws use <name>` | 切换到命名工作空间 |
 | `/ws remove <name>` | 删除命名工作空间 |
-| `/desktop link [标题]` | 仅 Codex 机器人所有者。话题群默认全群自动接入。有手工标题时保留原名 |
-| `/desktop unlink` | 解除关联或取消等待，保留上下文和项目 |
-| `/desktop status` | 检查当前接入状态和工作目录 |
 | `/resume` | 恢复同 agent、工作目录、权限模式兼容的历史会话 |
 | `/status` | 查看 profile、agent、工作目录、会话、lark-cli 身份和运行状态 |
 | `/config` | 调整展示偏好、访问控制和 lark-cli 身份策略 |
@@ -335,21 +332,13 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 | `/doctor [描述]` | 执行低敏诊断 |
 | `/help` | 帮助卡片 |
 
-#### Codex 桌面会话接入
+#### 话题群工作区
 
-Bridge 和桌面端需使用同一台机器上的同一 Codex 主目录，CLI 需支持 `thread/section/move`。在目标会话内发送命令，按群设置 @ 机器人。普通群管理共享会话，话题群默认设置全群。话题群的 `/desktop link` 只接入当前话题的现有会话和今后开始或继续的任务，不批量置顶旧话题。创建线程后立即尝试接入，结束时补查。群开关跨工作区、重启和新会话保留。全群 `/desktop unlink` 清除本群覆盖和等待项，移除本群由 Bridge 管理的展示。单个话题可用 `/desktop link --topic` 或 `/desktop unlink --topic` 覆盖，`/desktop reset --topic` 恢复继承。
+话题群的别名全群共享。依次发送 `/ws set project ~/Projects/project`、`/ws use project`，新话题即可继承。工作目录优先级为话题覆盖、群默认、机器人默认。使用 `/cd <路径> --topic` 或 `/ws use <别名> --topic` 单独设置。已保存的老话题目录保留为覆盖，使用 `/ws reset --topic` 恢复继承。更改群目录不停止已运行的任务。各话题独立保留上下文和队列。
 
-话题群的别名全群共享。依次发送 `/ws set project ~/Projects/project`、`/ws use project`、`/desktop link`，新话题即可继承。工作目录优先级为话题覆盖、群默认、机器人默认。使用 `/cd <路径> --topic` 或 `/ws use <别名> --topic` 单独设置。已保存的老话题目录保留为覆盖，使用 `/ws reset --topic` 恢复继承。更改群目录不停止已运行的任务。新任务按目录和策略匹配会话，各话题独立保留上下文和队列。
+#### 从旧版升级
 
-命令只管理显示，不把桌面消息发回飞书。桌面端可能需要重新加载列表。
-
-在对应 profile 目录（默认 `~/.lark-channel/profiles/<profile>/`）创建 `desktop.json`，写入 `{"autoLinkOwnerDm":true}` 可在本人单聊建立后自动接入当前线程。默认关闭。手动 unlink 对该线程持续有效。单聊换线程时只移除原先由 Bridge 管理的私聊位置，保留手动置顶或移到其他组的会话。不要编辑或复制自动维护的 `desktop-links-*.json`。
-
-只保留一个入口时，将 `desktop.json` 设置为 `{"placement":"hub","hubPort":47831,"autoLinkOwnerDm":true}`，在无运行任务时重启对应 profile。将 `http://127.0.0.1:47831/` 打开放在单独的 Codex 会话面板里，只置顶这个入口。端口按 profile 独立配置。确认列表可用后再取消旧的逐条置顶。新接入会话直接入列，原始工作区和已有手工置顶保留。列表可见时每 8 秒检查成员，在本机按需获取标题、工作目录末级名称和更新时间。macOS 可点击打开原会话。列表不提供聊天正文，使用本机回环端口，同一电脑的本地应用可以访问这些元数据。
-
-如果客户端不显示自定义分组，可在同一份 `desktop.json` 里设置 `"placement":"pinned"`。之后新接入的会话将直接置顶。解除关联只移除 Bridge 管理的位置，用户手动置顶的其他会话不受影响。
-
-接入不会更改工作目录或项目。已接入的线程续聊前会校验目录，目录不一致或无法验证时暂停，核对后再续聊或使用 `/new`。两端请交替操作。
+默认不启动 Codex 会话网页，不自动接入、改名、置顶或移动线程。旧的 `desktop.json` 和关联记录不会自动启用此功能。已被桌面端占用的旧会话需等桌面端释放写锁才能在飞书续聊。详见[升级说明](docs/releases/0.8.5.md)。
 
 私聊不需要 @。群和话题群默认必须 `@bot`；`@all` 会被忽略。支持的云文档评论里 @bot 就会触发回复。
 

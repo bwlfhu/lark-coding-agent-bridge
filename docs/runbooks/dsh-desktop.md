@@ -5,13 +5,13 @@
 ## 安装
 
 1. 从 [DeepSeek 官方仓库](https://github.com/deepseek-ai/deepseek-harness) 或官方下载地址安装并启动 Desktop。macOS Apple Silicon 下载为 `https://download.deepseek.com/desktop/dsh-latest-macos-arm64.dmg`。本版本针对 Desktop `0.2.2-rc.1` 验证；这些扩展 API 仍可能变化。
-2. 安装 bridge `npm install -g @bwlfhu/lark-channel-bridge@0.8.4`。该版本包含停止任务时导致桌面对话空白的修复。
+2. 安装 bridge `npm install -g @bwlfhu/lark-channel-bridge@0.8.5`。该版本包含停止任务时导致桌面对话空白的修复。
 3. 退出 Desktop，使用应用自带 CLI 安装官方 CUA bundle 和本包的 Host 插件：
 
 ```sh
 DSH_CLI='/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'
 "$DSH_CLI" plugin --profile desktop add '@deepseek-ai/dsh-cua-bundle@0.2.2-rc.1'
-"$DSH_CLI" plugin --profile desktop add '@bwlfhu/lark-channel-bridge@0.8.4'
+"$DSH_CLI" plugin --profile desktop add '@bwlfhu/lark-channel-bridge@0.8.5'
 ```
 
 4. 重开 Desktop，在插件页确认 Computer Use 的三个组件和 bridge Host 均运行。在 macOS 系统设置中给 **DSH Computer Use.app** 授予辅助功能、屏幕录制。各应用的访问仍由官方 CUA 单独询问，可通过当前飞书会话回答。

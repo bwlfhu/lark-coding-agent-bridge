@@ -11,16 +11,16 @@ A lightweight bot that bridges Feishu / Lark messenger with your local Claude Co
 
 Based on KeepSilenceQP `0.7.1-qp.4`, preserving streaming-card recovery, Codex final-reply handling and group-prompt session binding, with the **DeepSeek Harness (DSH)** backend selectively adapted from RoverTang. Claude Code, Codex and DSH retain separate session identities. Interrupted tasks are never automatically replayed.
 
-### Stable release 0.8.4
+### Stable release 0.8.5
 
 ```sh
-npm install -g @bwlfhu/lark-channel-bridge@0.8.4
+npm install -g @bwlfhu/lark-channel-bridge@0.8.5
 lark-channel-bridge --version
 ```
 
-Set a shared workspace for a Feishu topic group while keeping separate conversation histories. Codex users can link selected sessions to the desktop and browse them from a single local page. This release also includes [interactive questions for Codex and Claude](docs/runbooks/ask-user.md), completion reminders, and [DeepSeek Harness Desktop support](docs/runbooks/dsh-desktop.md).
+Codex desktop linking is off by default. Opening a linked thread in the desktop app can prevent the bridge from resuming it later. Workspace aliases, topic group defaults, per-topic overrides, history and [DeepSeek Harness Desktop](docs/runbooks/dsh-desktop.md) remain available.
 
-See the [release notes and upgrade instructions](docs/releases/0.8.4.md).
+See the [release notes and upgrade instructions](docs/releases/0.8.5.md).
 
 ### Upstream integration record
 
@@ -323,9 +323,6 @@ troubleshooting boundary.
 | `/ws save <name>` | Save the current working directory as a named workspace |
 | `/ws use <name>` | Switch to a named workspace |
 | `/ws remove <name>` | Delete a named workspace |
-| `/desktop link [title]` | Codex bot owner only. Place this original thread in a desktop section named for the bot, preserving existing titles |
-| `/desktop unlink` | Remove the managed placement or pending link, keeping history and projects |
-| `/desktop status` | Check the current link and working directory |
 | `/resume` | Resume compatible history for the same agent, working directory, and permission mode |
 | `/status` | Show profile, agent, working directory, session, lark-cli identity, and run state |
 | `/config` | Adjust presentation preferences, access settings, and lark-cli identity policy |
@@ -346,17 +343,13 @@ troubleshooting boundary.
 | `/doctor [description]` | Run low-sensitive diagnostics |
 | `/help` | Help card |
 
-#### Codex desktop links
+#### Topic group workspaces
 
-Use the same local Codex home and a CLI supporting `thread/section/move`. Mention the bot where required. In a topic group, `/desktop link` enables automatic linking for the group, including future topics, without bulk-importing old history. The first attempt follows thread creation. Group unlink removes managed placements and clears topic exceptions for this group. Use `/desktop link --topic`, `/desktop unlink --topic` or `/desktop reset --topic` for an override or to resume inheritance. Sessions and message queues stay topic-specific.
+Use `/ws set <alias> <path>` to register a shared alias. In topic groups, `/cd <path>` and `/ws use <alias>` set the group default for subsequent tasks. Append `--topic` for a topic override. Existing topic directories remain overrides until `/ws reset --topic`. Active tasks retain their original directory. Each topic keeps its own history and queue.
 
-Use `/ws set <alias> <path>` to register a shared alias. In topic groups, `/cd <path>` and `/ws use <alias>` set the group default for subsequent tasks. Append `--topic` for a topic override. Existing topic directories remain overrides until `/ws reset --topic`. Active tasks retain their original directory.  Reload the desktop list if necessary. Desktop replies are not relayed to Feishu.
+#### Upgrading from an earlier release
 
-For a single entry, set `{"placement":"hub","hubPort":47831,"autoLinkOwnerDm":true}` in the profile's desktop.json and restart the idle profile. Open `http://127.0.0.1:47831/` in a dedicated Codex chat panel and pin that chat. Use a separate port per profile. Verify the list before unpinning earlier individual entries. New links join the directory without moving original threads. The page checks membership every eight seconds while visible. Only linked thread metadata (ID, name, folder basename, category, update time) is returned. The loopback listener is accessible to local processes on this machine. macOS supports opening original chats directly.
-
-If custom sections are unavailable, set `"placement":"pinned"` in the same desktop.json file to pin newly linked threads. Unlink only removes placements managed by the bridge.
-
-Opt in to following the owner's current DM on thread creation by setting `{"autoLinkOwnerDm":true}` in `~/.lark-channel/profiles/<profile>/desktop.json`. The default is off. Manual unlink persists for that thread. Keep the generated `desktop-links-*.json` private. Managed DM rotation respects manual pins and other sections. Linking preserves projects and paths. A linked resume pauses if its directory differs or cannot be verified. Check both workspaces or use `/new`. Avoid simultaneous turns.
+By default the bridge no longer starts the local Codex session page or automatically links, renames, pins or moves threads. Existing `desktop.json` preferences and link records cannot enable the integration on their own. An existing desktop writer must release the thread before Feishu can resume it. See the [upgrade notes](docs/releases/0.8.5.md).
 
 DMs do not require an @ mention. Groups and topic groups require `@bot` by default; `@all` is ignored. Cloud-doc comments in supported document types run when the bot is mentioned.
 

@@ -1,6 +1,10 @@
 # 自有维护分支
 
-维护仓库为 <https://github.com/bwlfhu/lark-coding-agent-bridge>。CLI 命令为 `lark-channel-bridge`，正式版安装命令为 `npm install -g @bwlfhu/lark-channel-bridge@0.8.4`。
+维护仓库为 <https://github.com/bwlfhu/lark-coding-agent-bridge>。CLI 命令为 `lark-channel-bridge`，正式版安装命令为 `npm install -g @bwlfhu/lark-channel-bridge@0.8.5`。
+
+## 0.8.5 正式版
+
+默认停用 Codex 桌面会话接入。旧配置不自动启用网页、关联、改名、分组和置顶。保留原实现供隔离测试，仅在目标 Bridge 进程显式设置 `LARK_CHANNEL_CODEX_DESKTOP_LINKS=1` 时启用。该模式仍有写锁冲突风险，请勿在共享生产环境中启用。详见[升级说明](releases/0.8.5.md)。
 
 ## 0.8.4 正式版
 

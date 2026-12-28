@@ -56,6 +56,7 @@ import {
   type BotRegistry,
   type BotRegistryEntry,
 } from '../config/bot-registry';
+import { codexDesktopEnabled } from '../config/codex-desktop';
 import { desktopFor } from '../session/desktop-link';
 import { effectiveLarkCliIdentity } from '../config/profile-schema';
 import { resolveAppPaths } from '../config/app-paths';
@@ -329,6 +330,8 @@ export function preservesPendingMessages(msg: NormalizedMessage, mode: CommandCo
 }
 
 async function handleDesktop(args: string, ctx: CommandContext): Promise<string> {
+  // Consume legacy commands locally so neither a task nor a pending batch is affected.
+  if (!codexDesktopEnabled()) return 'Codex 桌面会话接入已关闭。飞书会话和工作区保持不变。';
   if (ctx.fromCardAction || !isCreator(ctx.controls, ctx.msg.senderId)) {
     return '仅机器人所有者可在聊天中管理桌面接入。';
   }

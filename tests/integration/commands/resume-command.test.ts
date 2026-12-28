@@ -1,4 +1,7 @@
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { helpCard } from '../../../src/card/templates.js';
+import { desktopFor } from '../../../src/session/desktop-link.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CardActionEvent, NormalizedMessage } from '@larksuite/channel';
 import { capabilityFor } from '../../../src/agent/capability.js';
@@ -41,10 +44,36 @@ const cleanups: Array<() => Promise<void>> = [];
 
 describe('agent-aware resume commands', () => {
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
   });
 
+  it('ignores legacy hub and auto-link settings without changing the existing session', async () => {
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', undefined);
+    const h = await createHarness('codex');
+    const dir = join(h.tmp.profile, 'profiles', 'codex');
+    await mkdir(dir, { recursive: true });
+    const prefs = JSON.stringify({ placement: 'hub', autoLinkOwnerDm: true, hubPort: 47831 });
+    await writeFile(join(dir, 'desktop.json'), prefs);
+    h.catalog.upsertActive({ ...h.identity, threadId: 'original', now: 1000 });
+    expect(desktopFor(h.controls)).toBeUndefined();
+    expect(JSON.stringify(helpCard('Codex CLI'))).not.toContain('/desktop');
+    for (const command of ['link', 'status', 'unlink', 'reset --topic']) {
+      expect(await h.run('/desktop ' + command)).toBe(true);
+      expect(lastMarkdown(h.channel)).toContain('桌面会话接入已关闭');
+    }
+    expect(h.catalog.activeFor(h.identity)?.threadId).toBe('original');
+    expect(await readdir(dir)).toEqual(['desktop.json']);
+    expect(await readFile(join(dir, 'desktop.json'), 'utf8')).toBe(prefs);
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', '0');
+    expect(desktopFor(h.controls)).toBeUndefined();
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', '1');
+    expect(await desktopFor(h.controls)?.hubPort()).toBe(47831);
+    expect(JSON.stringify(helpCard('Codex CLI'))).toContain('/desktop link');
+  });
+
   it('keeps desktop actions owner-only, including when an admin has chat access', async () => {
+    vi.stubEnv('LARK_CHANNEL_CODEX_DESKTOP_LINKS', '1');
     const h = await createHarness('codex');
     h.controls.botOwnerId = 'another-owner';
     expect(await h.run('/desktop link')).toBe(true);
