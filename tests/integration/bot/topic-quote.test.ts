@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDefaultProfileConfig } from '../../../src/config/profile-schema.js';
 import { PromptSessionService } from '../../../src/session/prompt-session-service.js';
+import { DesktopLinks } from '../../../src/session/desktop-link.js';
 import { SessionCatalog } from '../../../src/session/catalog.js';
 import { SessionStore } from '../../../src/session/store.js';
 import { WorkspaceStore } from '../../../src/workspace/store.js';
@@ -77,6 +78,53 @@ afterEach(async () => {
 });
 
 describe('topic message quote handling', () => {
+  it('keeps queued work, resolves the inherited cwd, and links from thread.started before the reply', async () => {
+    const h = await createHarness({ chatMode: 'topic', agentKind: 'codex', activatedPrompts: true });
+    const cwd = await realpath(h.tmp.workspace);
+    const shared = join(cwd, 'shared');
+    await mkdir(shared);
+    Object.assign(h.controls, { botOwnerId: 'ou_user', configPath: join(h.tmp.root, 'config.json') });
+    let finish!: () => void;
+    const hold = new Promise<void>(resolve => { finish = resolve; });
+    const original = h.agent.run.bind(h.agent);
+    vi.spyOn(h.agent, 'run').mockImplementation(opts => ({
+      ...original(opts),
+      events: (async function* () {
+        yield { type: 'system' as const, threadId: 'live-thread' };
+        await hold;
+        yield { type: 'done' as const, terminationReason: 'normal' as const };
+      })(),
+      stop: async () => finish(),
+      waitForExit: async () => true,
+    }));
+    const observe = vi.spyOn(DesktopLinks.prototype, 'apply').mockResolvedValue('ok');
+    const send = (content: string, id: string, threadId: string) =>
+      h.channel.handlers.message?.(message({ content, messageId: id, rootId: id, parentId: id, threadId }));
+    try {
+      await startTestBridge(h);
+      await send('/ws set shared ' + shared, 'm-set', 'topic-a');
+      await send('/ws use shared', 'm-use', 'topic-a');
+      await send('/desktop link', 'm-link', 'topic-a');
+      expect(JSON.stringify(h.channel.sent)).toContain('全群自动接入：开');
+      await send('start task', 'm-start', 'topic-b');
+      await send('/ws list', 'm-list', 'topic-b');
+      await waitFor(() => observe.mock.calls.length > 0, 4000);
+      expect(h.agent.runOptions).toHaveLength(1);
+      expect(h.agent.runOptions[0]?.cwd).toBe(shared);
+      expect(observe).toHaveBeenCalledWith('observe', expect.objectContaining({
+        kind: 'topic', threadId: 'live-thread',
+        identity: expect.objectContaining({ scopeId: 'oc_topic_chat:topic-b', cwdRealpath: shared }),
+      }));
+      await send('/cd ' + cwd, 'm-change', 'topic-b');
+      expect(h.agent.runs[0]?.stopped).toBe(false);
+      expect(h.workspaces.cwdFor('oc_topic_chat:topic-new', 'oc_topic_chat')).toBe(cwd);
+    } finally {
+      finish();
+      await waitFor(() => h.agent.runs.length === 0 || observe.mock.calls.length >= 2, 2000)
+        .finally(() => observe.mockRestore());
+    }
+  });
+
   it('does not quote the topic root when a user directly mentions the bot inside the topic', async () => {
     const h = await createHarness();
 
@@ -521,6 +569,7 @@ async function createHarness(options: {
   workspaces: WorkspaceStore;
   profileConfig: ReturnType<typeof createDefaultProfileConfig>;
   controls: ReturnType<typeof createControls>;
+  sessionCatalog: SessionCatalog;
   promptSessionService?: PromptSessionService;
 }> {
   const tmp = await createTmpProfile('topic-quote-');
@@ -557,13 +606,14 @@ async function createHarness(options: {
   const channel = createFakeLarkChannel(options);
   sdkMock.channel = channel;
   const controls = createControls(profileConfig);
+  const sessionCatalog = new SessionCatalog(join(tmp.profile, 'catalog.json'));
   let promptSessionService: PromptSessionService | undefined;
   if (options.activatedPrompts) {
     await mkdir(join(tmp.profile, 'prompts', 'groups'), { recursive: true });
     await writeFile(join(tmp.profile, 'prompts', 'groups', 'oc_activation.md'), 'activation');
     promptSessionService = await PromptSessionService.open({
       profileDir: tmp.profile, profile: 'test', sessionStore: sessions,
-      sessionCatalog: new SessionCatalog(join(tmp.profile, 'catalog.json')),
+      sessionCatalog,
       legacySessionAgentId: options.agentKind === 'dsh' ? 'dsh' : 'claude',
     });
     await promptSessionService.prepareSession({
@@ -583,6 +633,7 @@ async function createHarness(options: {
     workspaces,
     profileConfig,
     controls,
+    sessionCatalog,
     promptSessionService,
   };
 }
@@ -594,6 +645,7 @@ async function startTestBridge(h: {
   sessions: SessionStore;
   workspaces: WorkspaceStore;
   controls: ReturnType<typeof createControls>;
+  sessionCatalog: SessionCatalog;
   promptSessionService?: PromptSessionService;
 }): Promise<void> {
   const bridge = await startChannel({
@@ -602,6 +654,7 @@ async function startTestBridge(h: {
     sessions: h.sessions,
     workspaces: h.workspaces,
     controls: h.controls,
+    sessionCatalog: h.sessionCatalog,
     promptSessionService: h.promptSessionService,
     appPaths: {
       profileDir: h.tmp.profile,

@@ -339,11 +339,13 @@ troubleshooting boundary.
 
 #### Codex desktop links
 
-Use the same local Codex home and a CLI supporting `thread/section/move`. Mention the bot where required. Link the shared group session or just the current topic. When no thread exists, link waits for the first run with the same workspace and policy. Reload the desktop list if necessary. Desktop replies are not relayed to Feishu.
+Use the same local Codex home and a CLI supporting `thread/section/move`. Mention the bot where required. In a topic group, `/desktop link` enables automatic linking for the group, including future topics, without bulk-importing old history. The first attempt follows thread creation. Group unlink removes managed placements and clears topic exceptions for this group. Use `/desktop link --topic`, `/desktop unlink --topic` or `/desktop reset --topic` for an override or to resume inheritance. Sessions and message queues stay topic-specific.
+
+Use `/ws set <alias> <path>` to register a shared alias. In topic groups, `/cd <path>` and `/ws use <alias>` set the group default for subsequent tasks. Append `--topic` for a topic override. Existing topic directories remain overrides until `/ws reset --topic`. Active tasks retain their original directory.  Reload the desktop list if necessary. Desktop replies are not relayed to Feishu.
 
 If custom sections are unavailable, set `"placement":"pinned"` in the same desktop.json file to pin newly linked threads. Unlink only removes placements managed by the bridge.
 
-Opt in to following the owner's current DM after a turn by setting `{"autoLinkOwnerDm":true}` in `~/.lark-channel/profiles/<profile>/desktop.json`. The default is off. Manual unlink persists for that thread. Keep the generated `desktop-links-*.json` private. Managed DM rotation respects manual pins and other sections. Linking preserves projects and paths. A linked resume pauses if its directory differs or cannot be verified. Check both workspaces or use `/new`. Avoid simultaneous turns.
+Opt in to following the owner's current DM on thread creation by setting `{"autoLinkOwnerDm":true}` in `~/.lark-channel/profiles/<profile>/desktop.json`. The default is off. Manual unlink persists for that thread. Keep the generated `desktop-links-*.json` private. Managed DM rotation respects manual pins and other sections. Linking preserves projects and paths. A linked resume pauses if its directory differs or cannot be verified. Check both workspaces or use `/new`. Avoid simultaneous turns.
 
 DMs do not require an @ mention. Groups and topic groups require `@bot` by default; `@all` is ignored. Cloud-doc comments in supported document types run when the bot is mentioned.
 

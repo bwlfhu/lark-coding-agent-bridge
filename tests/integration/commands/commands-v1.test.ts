@@ -46,6 +46,38 @@ describe('Bridge command contracts', () => {
     await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
   });
 
+  it('shares group aliases and defaults without interrupting topics, and honors override / reset', async () => {
+    const h = await createHarness();
+    const a = { scope: 'room:a', chatId: 'room', chatMode: 'topic' as const };
+    const b = { ...a, scope: 'room:b' };
+    const real = await realpath(h.tmp.workspace);
+    const alt = join(real, 'next project');
+    await mkdir(alt);
+    const stop = vi.spyOn(h.activeRuns, 'interrupt');
+    await h.run(`/ws set main ${alt}`, a);
+    await h.run('/ws use main', b);
+    expect(h.workspaces.cwdFor('room')).toBe(alt);
+    expect(h.workspaces.cwdFor('room:new', 'room')).toBe(alt);
+    expect(h.workspaces.cwdFor('room:new', 'other')).toBeUndefined();
+    await h.run(`/cd ${real} --topic`, b);
+    expect(h.workspaces.cwdFor('room:b', 'room')).toBe(real);
+    await h.run('/ws save second', b);
+    await h.run('/ws use second --topic', a);
+    expect(h.workspaces.cwdFor('room:a')).toBe(real);
+    await h.run('/ws reset --topic', b);
+    expect(h.workspaces.cwdFor('room:b', 'room')).toBe(alt);
+    await h.run(`/cd ${real}`, b);
+    expect(h.workspaces.cwdFor('room')).toBe(real);
+    expect(stop).not.toHaveBeenCalled();
+    await h.run('/ws use main', { ...a, scope: 'other:a', chatId: 'other' });
+    expect(lastMarkdown(h.channel)).toContain('未找到');
+    await h.run('/ws use main', { ...a, senderId: 'stranger' });
+    expect(lastMarkdown(h.channel)).toContain('仅管理员');
+    await h.run('/ws remove main', a);
+    await h.run('/ws use main', b);
+    expect(lastMarkdown(h.channel)).toContain('未找到');
+  });
+
   it('switches /cd to any existing non-risk working directory', async () => {
     const h = await createHarness();
     const target = join(h.tmp.root, 'plain-workdir');

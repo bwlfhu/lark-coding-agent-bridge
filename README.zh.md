@@ -300,12 +300,14 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 | 命令 | 作用 |
 |---|---|
 | `/new`, `/reset` | 清空当前会话 |
-| `/cd <path>` | 切换工作目录并重置会话 |
-| `/ws list` | 列出命名工作空间 |
+| `/cd <path> [--topic]` | 切换工作目录，话题群默认设置全群工作目录 |
+| `/ws list` | 列出工作区别名和生效目录 |
+| `/ws set <别名> <路径>` | 直接保存绝对路径或 ~/ 路径，不切换当前目录 |
+| `/ws reset --topic` | 清除本话题工作区覆盖，重新继承群默认目录 |
 | `/ws save <name>` | 把当前工作目录保存为命名工作空间 |
 | `/ws use <name>` | 切换到命名工作空间 |
 | `/ws remove <name>` | 删除命名工作空间 |
-| `/desktop link [标题]` | 仅 Codex 机器人所有者。把当前原会话放入以机器人命名的桌面分组。有手工标题时保留原名 |
+| `/desktop link [标题]` | 仅 Codex 机器人所有者。话题群默认全群自动接入。有手工标题时保留原名 |
 | `/desktop unlink` | 解除关联或取消等待，保留上下文和项目 |
 | `/desktop status` | 检查当前接入状态和工作目录 |
 | `/resume` | 恢复同 agent、工作目录、权限模式兼容的历史会话 |
@@ -330,9 +332,13 @@ provider、推理强度和认证仍由 TraeX 自己管理；Bridge 的界面和�
 
 #### Codex 桌面会话接入
 
-Bridge 和桌面端需使用同一台机器上的同一 Codex 主目录，CLI 需支持 `thread/section/move`。在目标会话内发送命令，按群设置 @ 机器人。普通群管理当前共享会话，话题群只管理当前话题。没有线程时，link 等待本工作区和策略下的下一次实际任务。其他话题不会继承。命令只管理显示，不把桌面消息发回飞书。桌面端可能需要重新加载列表。
+Bridge 和桌面端需使用同一台机器上的同一 Codex 主目录，CLI 需支持 `thread/section/move`。在目标会话内发送命令，按群设置 @ 机器人。普通群管理共享会话，话题群默认设置全群。话题群的 `/desktop link` 只接入当前话题的现有会话和今后开始或继续的任务，不批量置顶旧话题。创建线程后立即尝试接入，结束时补查。群开关跨工作区、重启和新会话保留。全群 `/desktop unlink` 清除本群覆盖和等待项，移除本群由 Bridge 管理的展示。单个话题可用 `/desktop link --topic` 或 `/desktop unlink --topic` 覆盖，`/desktop reset --topic` 恢复继承。
 
-在对应 profile 目录（默认 `~/.lark-channel/profiles/<profile>/`）创建 `desktop.json`，写入 `{"autoLinkOwnerDm":true}` 可在本人单聊完成一轮后自动接入当前线程。默认关闭。手动 unlink 对该线程持续有效。单聊换线程时只移除原先由 Bridge 管理的私聊位置，保留手动置顶或移到其他组的会话。不要编辑或复制自动维护的 `desktop-links-*.json`。
+话题群的别名全群共享。依次发送 `/ws set project ~/Projects/project`、`/ws use project`、`/desktop link`，新话题即可继承。工作目录优先级为话题覆盖、群默认、机器人默认。使用 `/cd <路径> --topic` 或 `/ws use <别名> --topic` 单独设置。已保存的老话题目录保留为覆盖，使用 `/ws reset --topic` 恢复继承。更改群目录不停止已运行的任务。新任务按目录和策略匹配会话，各话题独立保留上下文和队列。
+
+命令只管理显示，不把桌面消息发回飞书。桌面端可能需要重新加载列表。
+
+在对应 profile 目录（默认 `~/.lark-channel/profiles/<profile>/`）创建 `desktop.json`，写入 `{"autoLinkOwnerDm":true}` 可在本人单聊建立后自动接入当前线程。默认关闭。手动 unlink 对该线程持续有效。单聊换线程时只移除原先由 Bridge 管理的私聊位置，保留手动置顶或移到其他组的会话。不要编辑或复制自动维护的 `desktop-links-*.json`。
 
 如果客户端不显示自定义分组，可在同一份 `desktop.json` 里设置 `"placement":"pinned"`。之后新接入的会话将直接置顶。解除关联只移除 Bridge 管理的位置，用户手动置顶的其他会话不受影响。
 

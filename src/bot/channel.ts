@@ -40,7 +40,7 @@ import {
   maybeSendCompletionReminder,
 } from './completion-reminder';
 import { desktopFor } from '../session/desktop-link';
-import { isDesktopCommand, tryHandleCommand, type Controls } from '../commands';
+import { preservesPendingMessages, tryHandleCommand, type Controls } from '../commands';
 import { ensureBotRegistrySelfRegistration } from '../config/bot-registry-service';
 import type { AppConfig } from '../config/schema';
 import { isCodexEditedMessageRestartEnabled } from '../config/profile-schema';
@@ -2489,7 +2489,7 @@ async function intakeMessage(deps: IntakeDeps): Promise<void> {
     controls,
   });
   if (handled) {
-    if (isDesktopCommand(emsg)) return;
+    if (preservesPendingMessages(emsg, chatMode)) return;
     const dropped = pending.cancel(scope);
     // R4-B3: clean reaction side-state (meta/tracker/context) for dropped
     // units — the queue released their WorkLease, but reaction entries in the
@@ -2789,6 +2789,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     stage: 'submit' | 'startup-retry',
     reuseDecision?: PromptSessionDecision,
     reservation?: RunReservation,
+    startupRetryCwd?: string,
   ) => {
     if (deps.directCorrection) {
       if (stage !== 'submit') {
@@ -2816,6 +2817,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       });
     }
     return startRunFlow({
+      ...(startupRetryCwd ? { startupRetryCwd } : {}),
       ...(desktop ? { checkDesktopResume: desktop.checkResume.bind(desktop) } : {}),
       scopeId: scope,
       scope: scopeContext,
@@ -2995,6 +2997,33 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
           onError: (err) => log.fail('route-lease', err, { step: 'renew', routeId: routeLeaseId }),
         })
       : undefined;
+  const observeDesktop = (id: string) => {
+    // Resolve only persisted identifiers. No model turn or Feishu delivery is retried on failure.
+    if (desktop && id && sessionCatalog && (mode !== 'topic' || threadId)) {
+      const identity = {
+        agentId: 'codex' as const,
+        scopeId: scope,
+        cwdRealpath: activeFlow.cwdRealpath,
+        policyFingerprint: activeFlow.policy.policyFingerprint,
+      };
+      const ownerDm = firstMsg.chatType === 'p2p' && controls.botOwnerId === firstMsg.senderId;
+      if ((ownerDm || firstMsg.chatType === 'group') &&
+          sessionCatalog.activeFor(identity)?.threadId === id) {
+        void desktop.apply('observe', {
+          identity, threadId: id,
+          isCurrent: async () => {
+            const current = await commandSessionCatalogIdentity({
+              msg: firstMsg, scope, mode, workspaces, controls, access: accessDecision,
+            });
+            return !!current && current.cwdRealpath === identity.cwdRealpath &&
+              current.policyFingerprint === identity.policyFingerprint &&
+              sessionCatalog.activeFor(current)?.threadId === id;
+          },
+          kind: ownerDm ? 'dm' : mode === 'topic' ? 'topic' : 'group',
+        }).catch(() => log.warn('desktop', 'link-not-confirmed', {}));
+      }
+    }
+  };
   try {
   const eventStream = execution.subscribe();
   if (flow.resumeFrom) {
@@ -3073,6 +3102,12 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
     }
     if (evt.type === 'system' && evt.threadId) {
       recordedThread = evt.threadId;
+      if (dormantDurability) {
+        const id = evt.threadId;
+        void dormantDurability.then(() => observeDesktop(id), () => {});
+      } else {
+        observeDesktop(evt.threadId);
+      }
       log.info('session', 'set-thread', { threadId: evt.threadId });
     }
   };
@@ -3106,6 +3141,7 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
           'startup-retry',
           activeFlow.promptSession?.decision,
           retryReservation,
+          activeFlow.cwdRealpath,
         );
         if (!replacement.ok) {
           log.warn('agent', 'startup-timeout-retry-rejected', {
@@ -3532,31 +3568,8 @@ async function runAgentBatch(deps: RunBatchDeps): Promise<void> {
       activePolicyFingerprints.delete(scope);
     }
     scheduleWorkingReactionCleanup(channel, lastMsg.messageId, reactionPromise);
-    // Resolve only persisted identifiers. No model turn or Feishu delivery is retried on failure.
-    if (desktop && recordedThread && sessionCatalog && (mode !== 'topic' || threadId)) {
-      const identity = {
-        agentId: 'codex' as const,
-        scopeId: scope,
-        cwdRealpath: activeFlow.cwdRealpath,
-        policyFingerprint: activeFlow.policy.policyFingerprint,
-      };
-      const ownerDm = firstMsg.chatType === 'p2p' && controls.botOwnerId === firstMsg.senderId;
-      if ((ownerDm || firstMsg.chatType === 'group') &&
-          sessionCatalog.activeFor(identity)?.threadId === recordedThread) {
-        void desktop.apply('observe', {
-          identity, threadId: recordedThread,
-          isCurrent: async () => {
-            const current = await commandSessionCatalogIdentity({
-              msg: firstMsg, scope, mode, workspaces, controls, access: accessDecision,
-            });
-            return !!current && current.cwdRealpath === identity.cwdRealpath &&
-              current.policyFingerprint === identity.policyFingerprint &&
-              sessionCatalog.activeFor(current)?.threadId === recordedThread;
-          },
-          kind: ownerDm ? 'dm' : mode === 'topic' ? 'topic' : 'group',
-        }).catch(() => log.warn('desktop', 'link-not-confirmed', {}));
-      }
-    }
+    // Fallback for CLI versions that only expose the thread in history at the end.
+    if (recordedThread) observeDesktop(recordedThread);
   }
 }
 

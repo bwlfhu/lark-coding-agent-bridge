@@ -31,12 +31,13 @@ function shell(title: string, elements: object[]): object {
   };
 }
 
-export function workspacesCard(current: string | undefined, named: Record<string, string>): object {
+export function workspacesCard(current: string | undefined, named: Record<string, string>, topicHint?: string): object {
   const entries = Object.entries(named);
   const elements: object[] = [];
 
   elements.push(divMd(`当前 cwd：\`${escapeCode(current ?? '(未设置)')}\``));
 
+  if (topicHint) elements.push(divMd(topicHint + '。切换按钮设置全群默认目录，单独设置请使用 /ws use <别名> --topic。'));
   if (entries.length === 0) {
     elements.push(HR);
     elements.push(divMd('暂无命名工作目录。'));
@@ -89,7 +90,7 @@ export function statusCard(info: StatusInfo): object {
     ? `\`${info.sessionId.slice(0, 8)}…\`${info.sessionStale ? ' ⚠️ 旧 cwd，下一条会新建' : ''}`
     : (info.emptySessionText ?? '(无)');
   // For topic groups, surface that the scope is per-topic so the user
-  // knows /cd / /new only affect this topic.
+  // can distinguish per-topic sessions from shared workspace settings.
   const scopeLine =
     info.chatMode === 'topic'
       ? `\`${escapeCode(info.scope)}\` _（话题独立 session）_`
@@ -188,11 +189,12 @@ export function helpCard(agentName = 'Agent'): object {
         '- `/new chat [name]` — 新建群+新会话，自动拉你进群',
         '- `/resume [N]` — 列出并恢复历史会话（最多 N 条）',
         '- `/cd <path>` — 切换工作目录（会重置 session）',
-        '- `/ws list|save <name>|use <name>|remove <name>` — 工作目录',
+        '- `/ws list|set <别名> <路径>|save <别名>|use <别名>|remove <别名>` — 工作目录',
+        '- 话题群默认设置全群。单话题用 `/ws use <别名> --topic` 或 `/cd <路径> --topic`，恢复用 `/ws reset --topic`。',
         '- `/account` — 查看当前应用；`/account change` 换 appId/secret 并重连',
         '- `/config` — 调整偏好、访问控制和 lark-cli 身份策略',
         '- `/status` — 当前状态',
-        ...(agentName.startsWith('Codex') ? ['- `/desktop link [标题]` `unlink` `status` — 所有者管理当前会话的桌面接入'] : []),
+        ...(agentName.startsWith('Codex') ? ['- `/desktop link [标题]` `unlink` `status` — 话题群默认全群自动接入，单话题加 --topic，恢复用 /desktop reset --topic'] : []),
         '- `/stop` — 结束当前正在跑的任务（也可点卡片底部 ⏹ 终止 按钮）',
         '- `/stop comment:<scopeHash>` — 管理员停止云文档评论任务',
         '- `/timeout [N|off|default]` — 当前 session 的探活分钟数,`/config` 改全局默认',

@@ -323,8 +323,9 @@ function resolveCommandGate(
 }
 
 // Display-only commands must not cancel the pending message batch.
-export function isDesktopCommand(msg: NormalizedMessage): boolean {
-  return /^\/desktop(?:\s|$)/.test(commandContent(msg).trim());
+export function preservesPendingMessages(msg: NormalizedMessage, mode: CommandContext['chatMode']): boolean {
+  const text = commandContent(msg).trim();
+  return /^\/desktop(?:\s|$)/.test(text) || (mode === 'topic' && /^\/(?:ws|cd)(?:\s|$)/.test(text));
 }
 
 async function handleDesktop(args: string, ctx: CommandContext): Promise<string> {
@@ -345,17 +346,24 @@ async function handleDesktop(args: string, ctx: CommandContext): Promise<string>
   if (!identity || identity.agentId !== 'codex' || !ctx.sessionCatalog) {
     return '无法确认当前会话，请检查工作区设置。';
   }
-  const [action = 'status', ...rest] = args ? args.split(/\s+/) : [];
+  const { topic, text } = topicOption(args);
+  const [action = 'status', ...rest] = text ? text.split(/\s+/) : [];
   const title = rest.join(' ');
-  if ((action !== 'link' && action !== 'unlink' && action !== 'status') ||
+  if ((action !== 'link' && action !== 'unlink' && action !== 'status' && action !== 'reset') ||
+    (action === 'reset' && !topic) || (topic && !hasTopic(ctx)) ||
     (title && action !== 'link') || title.length > 60 || /[\x00-\x1f]/.test(title)) {
-    return '用法：/desktop link [简短标题]、/desktop unlink、/desktop status';
+    return '用法：/desktop link [简短标题]、unlink、status。话题群默认全群，加 --topic 仅本话题，reset --topic 恢复继承。';
   }
   try {
+    const threadId = ctx.sessionCatalog.activeFor(identity)?.threadId;
+    if (ctx.chatMode === 'topic') {
+      if (!hasTopic(ctx) || ctx.scope !== ctx.msg.chatId + ':' + ctx.msg.threadId) return '无法确认话题。';
+      return await desktop.configureTopic({ identity, threadId, kind: 'topic' }, action, topic, title,
+        ctx.sessionCatalog.entries().filter(entry => entry.agentId === 'codex'));
+    }
+    if (action === 'reset') return '只能在话题内恢复继承。';
     return await desktop.apply(action, {
-      identity,
-      threadId: ctx.sessionCatalog.activeFor(identity)?.threadId,
-      kind: ctx.msg.chatType === 'p2p' ? 'dm' : ctx.chatMode === 'topic' ? 'topic' : 'group',
+      identity, threadId, kind: ctx.msg.chatType === 'p2p' ? 'dm' : 'group',
     }, title);
   } catch {
     return '桌面接入未确认，请检查本机 Codex 后重试。飞书会话已保留。';
@@ -637,8 +645,33 @@ async function handleNewChat(rawName: string, ctx: CommandContext): Promise<void
   );
 }
 
+function topicOption(args: string) {
+  const words = args.trim().split(/\s+/);
+  return { topic: words.includes('--topic'), text: words.filter(w => w !== '--topic').join(' ') };
+}
+
+function hasTopic(ctx: CommandContext): boolean {
+  return ctx.chatMode === 'topic' && ctx.scope.startsWith(ctx.msg.chatId + ':') &&
+    ctx.scope.length > ctx.msg.chatId.length + 1;
+}
+
+async function setWorkspace(ctx: CommandContext, cwd: string, topic: boolean, label: string) {
+  if (ctx.chatMode === 'topic') {
+    ctx.workspaces.setCwd(topic ? ctx.scope : ctx.msg.chatId, cwd);
+    await ctx.workspaces.flush();
+    const override = !topic && ctx.workspaces.cwdFor(ctx.scope);
+    return reply(ctx, '✓ ' + (topic ? '当前话题' : '全群默认') + '工作目录已设置为 ' + cwd +
+      (override ? '。本话题仍有单独设置，使用 /ws reset --topic 恢复继承。' : '。下次任务生效。'));
+  }
+  ctx.activeRuns.interrupt(ctx.scope);
+  ctx.workspaces.setCwd(ctx.scope, cwd);
+  ctx.sessions.clear(ctx.scope);
+  return reply(ctx, label);
+}
+
 async function handleCd(args: string, ctx: CommandContext): Promise<void> {
-  const input = args.trim();
+  const { topic, text: input } = topicOption(args);
+  if (topic && !hasTopic(ctx)) return reply(ctx, '请在目标话题内使用 --topic。');
   if (!input) {
     await reply(ctx, '用法：`/cd <绝对路径>` 或 `/cd ~/xxx`');
     return;
@@ -653,16 +686,33 @@ async function handleCd(args: string, ctx: CommandContext): Promise<void> {
     await reply(ctx, workspace.userVisible);
     return;
   }
-  ctx.activeRuns.interrupt(ctx.scope);
-  ctx.workspaces.setCwd(ctx.scope, workspace.cwdRealpath);
-  ctx.sessions.clear(ctx.scope);
-  await reply(ctx, `✓ 已切换 cwd 到 \`${workspace.cwdRealpath}\`\n（session 已重置）`);
+  await setWorkspace(ctx, workspace.cwdRealpath, topic,
+    `✓ 已切换 cwd 到 \`${workspace.cwdRealpath}\`\n（session 已重置）`);
 }
 
 async function handleWs(args: string, ctx: CommandContext): Promise<void> {
-  const parts = args.trim().split(/\s+/);
-  const sub = parts[0] ?? '';
-  const name = parts.slice(1).join(' ').trim();
+  const { topic, text } = topicOption(args);
+  const [sub = '', ...parts] = text.split(/\s+/);
+  const name = parts.join(' ');
+  if (topic && (!hasTopic(ctx) || !['use', 'reset'].includes(sub))) {
+    return reply(ctx, '仅在目标话题支持 /ws use <别名> --topic 或 /ws reset --topic。');
+  }
+  if (sub === 'reset') {
+    if (!topic || name) return reply(ctx, '用法：/ws reset --topic');
+    ctx.workspaces.removeCwd(ctx.scope);
+    await ctx.workspaces.flush();
+    return reply(ctx, '已恢复继承群工作目录，下次任务生效。');
+  }
+  if (sub === 'set') {
+    const [alias, ...rest] = parts;
+    const path = rest.join(' ');
+    if (!alias || !isAbsoluteOrTilde(path)) return reply(ctx, '用法：/ws set <别名> <绝对路径或 ~/路径>');
+    const checked = await resolveWorkingDirectory(expandTilde(path));
+    if (!checked.ok) return reply(ctx, checked.userVisible);
+    ctx.workspaces.saveNamed(scopedWorkspaceName(ctx, alias), checked.cwdRealpath);
+    await ctx.workspaces.flush();
+    return reply(ctx, '✓ 已保存' + (ctx.chatMode === 'topic' ? '全群' : '') + '工作目录别名：' + alias + ' → ' + checked.cwdRealpath);
+  }
   switch (sub) {
     case '':
     case 'list':
@@ -670,12 +720,12 @@ async function handleWs(args: string, ctx: CommandContext): Promise<void> {
     case 'save':
       return handleWsSave(name, ctx);
     case 'use':
-      return handleWsUse(name, ctx);
+      return handleWsUse(name, ctx, topic);
     case 'remove':
     case 'rm':
       return handleWsRemove(name, ctx);
     default:
-      await reply(ctx, '用法：`/ws [list|save <name>|use <name>|remove <name>]`');
+      await reply(ctx, '用法：`/ws list | set <别名> <路径> | save <别名> | use <别名> [--topic] | reset --topic | remove <别名>`');
   }
 }
 
@@ -685,6 +735,7 @@ async function handleWsList(ctx: CommandContext): Promise<void> {
   const card = workspacesCard(
     currentCwd,
     named,
+    ctx.chatMode === 'topic' ? (ctx.workspaces.cwdFor(ctx.scope) ? '话题单独设置' : '继承群默认设置') : undefined,
   );
   await ctx.channel.send(ctx.msg.chatId, { card }, commandReplyOptions(ctx));
 }
@@ -703,7 +754,7 @@ async function handleWsSave(name: string, ctx: CommandContext): Promise<void> {
   await reply(ctx, `✓ 工作目录别名已保存：\`${name}\` → ${cwd}`);
 }
 
-async function handleWsUse(name: string, ctx: CommandContext): Promise<void> {
+async function handleWsUse(name: string, ctx: CommandContext, topic: boolean): Promise<void> {
   if (!name) {
     await reply(ctx, '用法：`/ws use <name>`');
     return;
@@ -718,10 +769,8 @@ async function handleWsUse(name: string, ctx: CommandContext): Promise<void> {
     await reply(ctx, workspace.userVisible);
     return;
   }
-  ctx.activeRuns.interrupt(ctx.scope);
-  ctx.workspaces.setCwd(ctx.scope, workspace.cwdRealpath);
-  ctx.sessions.clear(ctx.scope);
-  await reply(ctx, `✓ 已切换到 \`${name}\` (${workspace.cwdRealpath})\n（session 已重置）`);
+  await setWorkspace(ctx, workspace.cwdRealpath, topic,
+    `✓ 已切换到 \`${name}\` (${workspace.cwdRealpath})\n（session 已重置）`);
 }
 
 async function handleWsRemove(name: string, ctx: CommandContext): Promise<void> {
@@ -1467,17 +1516,18 @@ async function handleDoc(args: string, ctx: CommandContext): Promise<void> {
 
 const WORKSPACE_NAME_SEPARATOR = '\u001f';
 
-function scopedWorkspaceName(ctx: CommandContext, name: string): string {
+function scopedWorkspaceName(ctx: CommandContext, name: string, scope = ctx.msg.chatId): string {
   return [
     ctx.controls.profile,
     ctx.controls.botOwnerId ?? 'owner-unknown',
-    ctx.scope,
+    scope,
     name,
   ].join(WORKSPACE_NAME_SEPARATOR);
 }
 
 function workspaceAliasKeys(ctx: CommandContext, name: string): string[] {
-  return [scopedWorkspaceName(ctx, name), name];
+  // Legacy topic aliases stay readable only within the original topic.
+  return [...new Set([scopedWorkspaceName(ctx, name), scopedWorkspaceName(ctx, name, ctx.scope), name])];
 }
 
 function getWorkspaceAlias(ctx: CommandContext, name: string): string | undefined {
@@ -1489,9 +1539,7 @@ function getWorkspaceAlias(ctx: CommandContext, name: string): string | undefine
 }
 
 function removeWorkspaceAlias(ctx: CommandContext, name: string): boolean {
-  const scopedKey = scopedWorkspaceName(ctx, name);
-  if (ctx.workspaces.removeNamed(scopedKey)) return true;
-  return ctx.workspaces.removeNamed(name);
+  return workspaceAliasKeys(ctx, name).some(key => ctx.workspaces.removeNamed(key));
 }
 
 function isLegacyWorkspaceAlias(key: string): boolean {
@@ -1499,13 +1547,13 @@ function isLegacyWorkspaceAlias(key: string): boolean {
 }
 
 function listScopedWorkspaces(ctx: CommandContext): Record<string, string> {
-  const prefix = scopedWorkspaceName(ctx, '');
   const named = ctx.workspaces.listNamed();
-  const scoped: Record<string, string> = {};
-  for (const [key, cwd] of Object.entries(named)) {
-    if (!key.startsWith(prefix)) continue;
-    const displayName = key.slice(prefix.length);
-    if (displayName) scoped[displayName] = cwd;
+  const scoped: Record<string, string> = Object.create(null);
+  for (const scope of new Set([ctx.scope, ctx.msg.chatId])) {
+    const prefix = scopedWorkspaceName(ctx, '', scope);
+    for (const [key, cwd] of Object.entries(named)) {
+      if (key.startsWith(prefix) && key.length > prefix.length) scoped[key.slice(prefix.length)] = cwd;
+    }
   }
   for (const [key, cwd] of Object.entries(named)) {
     if (isLegacyWorkspaceAlias(key) && scoped[key] === undefined) scoped[key] = cwd;
@@ -1815,7 +1863,8 @@ async function listCodexResumeHistory(
 }
 
 function effectiveWorkspaceCwd(ctx: CommandContext): string | undefined {
-  return ctx.workspaces.cwdFor(ctx.scope) ?? ctx.controls.profileConfig.workspaces.default;
+  return ctx.workspaces.cwdFor(ctx.scope, ctx.chatMode === 'topic' ? ctx.msg.chatId : undefined)
+    ?? ctx.controls.profileConfig.workspaces.default;
 }
 
 function selectedResumeCwd(ctx: CommandContext): string | undefined {

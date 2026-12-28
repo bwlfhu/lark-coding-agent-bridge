@@ -33,6 +33,8 @@ import type { SessionStore } from '../session/store';
 import type { WorkspaceStore } from '../workspace/store';
 
 export interface StartRunFlowInput {
+  /** Pinned directory of a startup retry that reuses a previously admitted session. */
+  startupRetryCwd?: string;
   checkDesktopResume?: (threadId: string, cwd: string) => Promise<string | undefined>;
   scopeId: string;
   scope: ScopeContext;
@@ -136,7 +138,8 @@ export async function preparePinnedCodexRun(
     return reject('pinned-restart-not-codex', '当前运行不支持消息修正重启。');
   }
   const requestedCwd =
-    input.workspaces.cwdFor(input.scopeId) ?? input.profileConfig.workspaces.default ?? '';
+    input.workspaces.cwdFor(input.scopeId, input.scope.source === 'im' && input.scope.threadId
+      ? input.scope.chatId : undefined) ?? input.profileConfig.workspaces.default ?? '';
   const workspace = await resolveWorkingDirectory(requestedCwd);
   if (!workspace.ok) return reject(workspace.reason, workspace.userVisible);
   if (workspace.cwdRealpath !== input.expected.cwdRealpath) {
@@ -339,8 +342,9 @@ export async function startRunFlow(input: StartRunFlowInput): Promise<StartRunFl
       },
     };
   }
-  const requestedCwd =
-    input.workspaces.cwdFor(input.scopeId) ?? input.profileConfig.workspaces.default ?? '';
+  const requestedCwd = input.startupRetryCwd ??
+    input.workspaces.cwdFor(input.scopeId, input.scope.source === 'im' && input.scope.threadId
+      ? input.scope.chatId : undefined) ?? input.profileConfig.workspaces.default ?? '';
   let workspace: WorkingDirectoryResolveResult;
   try {
     workspace = await resolveWorkingDirectory(requestedCwd);

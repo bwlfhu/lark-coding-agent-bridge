@@ -21,6 +21,27 @@ afterEach(async () => {
 });
 
 describe('IM run flow', () => {
+  it('starts a new topic under its group directory, never sharing a sibling session', async () => {
+    const h = await createHarness({ defaultWorkspace: true });
+    const folder = join(await realpath(h.tmp.workspace), 'child');
+    await mkdir(folder);
+    h.workspaces.setCwd('room', folder);
+    h.profileConfig.agentKind = 'codex';
+    h.sessionCatalog.upsertActive({
+      scopeId: 'room:a', agentId: 'codex', cwdRealpath: folder, policyFingerprint: 'previous', threadId: 'old',
+    });
+    const result = await startRunFlow({
+      scopeId: 'room:b', scope: { source: 'im', chatId: 'room', threadId: 'b', actorId: 'owner' },
+      prompt: 'work', attachments: [], access: { ok: true, reason: 'owner' },
+      capability: codexCapability(h.profileConfig), profileConfig: h.profileConfig,
+      sessions: h.sessions, workspaces: h.workspaces, executor: h.executor,
+      sessionCatalog: h.sessionCatalog, now: 1000,
+    });
+    expect(result).toMatchObject({ ok: true, cwdRealpath: folder });
+    expect(h.agent.runOptions[0]?.cwd).toBe(folder);
+    expect(h.agent.runOptions[0]?.threadId).toBeUndefined();
+  });
+
   it('checks the chosen Codex id before spawning and releases the reservation on a desktop mismatch', async () => {
     const h = await createHarness({ defaultWorkspace: true });
     h.profileConfig.agentKind = 'codex';
@@ -250,6 +271,9 @@ describe('IM run flow', () => {
     });
     if (!first.ok || !first.promptSession) throw new Error('expected prompt session');
     await writeFile(liveFile, 'version two');
+    const nextDir = join(h.tmp.workspace, 'changed-after-start');
+    await mkdir(nextDir);
+    h.workspaces.setCwd('chat-1', nextDir);
     const retryExecutor = new RunExecutor({
       agent: h.agent,
       pool: new ProcessPool(() => 2),
@@ -261,6 +285,7 @@ describe('IM run flow', () => {
     const retry = await startRunFlow({
       ...base,
       executor: retryExecutor,
+      startupRetryCwd: first.cwdRealpath,
       now: 1001,
       promptSession: {
         service,
@@ -271,6 +296,7 @@ describe('IM run flow', () => {
 
     expect(retry.ok).toBe(true);
     expect(h.agent.runOptions.at(-1)).toMatchObject({
+      cwd: first.cwdRealpath,
       systemPromptAddendum: 'version one',
     });
   });

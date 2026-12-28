@@ -29,6 +29,71 @@ describe('Codex desktop session links', () => {
   });
   afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
+  it('inherits a persistent group setting in new, independently scoped topics across cwd and policy changes', async () => {
+    const setup = { ...a, threadId: undefined };
+    await links().configureTopic(setup, 'link', false);
+    expect(api.read).not.toHaveBeenCalled();
+    const changed = { ...b, identity: { ...b.identity, policyFingerprint: 'changed', cwdRealpath: await realpath(tmpdir()) } };
+    threads.get('b')!.cwd = changed.identity.cwdRealpath;
+    await links().apply('observe', changed);
+    expect(threads.get('b')?.section?.id).toBe('managed');
+    const other = { ...a, identity: { ...a.identity, scopeId: 'chat-other:one' } };
+    await links().apply('observe', other);
+    expect(threads.get('a')?.section).toBeNull();
+    expect(await links().configureTopic(changed, 'status', false)).toContain('继承（开）');
+    await links().configureTopic(changed, 'unlink', true);
+    expect(threads.get('b')?.section).toBeNull();
+    await links().apply('observe', changed);
+    expect(threads.get('b')?.section).toBeNull();
+    await links().configureTopic(changed, 'reset', true);
+    expect(threads.get('b')?.section?.id).toBe('managed');
+    await links().apply('observe', a);
+    expect(threads.get('a')?.section?.id).toBe('managed');
+    threads.get('a')!.section = { id: 'manual' };
+    await links().configureTopic(changed, 'unlink', false);
+    expect(threads.get('a')!.section?.id).toBe('manual');
+    expect(threads.get('b')?.section).toBeNull();
+    await links().apply('observe', changed);
+    expect(threads.get('b')?.section).toBeNull();
+  });
+
+  it('keeps a one-topic opt-in independent, and cleans up only its own group on unlink', async () => {
+    await links().configureTopic(a, 'link', true);
+    await links().apply('observe', b);
+    expect(threads.get('b')?.section).toBeNull();
+    const other = { ...b, identity: { ...b.identity, scopeId: 'chat2:two' } };
+    await links().configureTopic(other, 'link', false);
+    await links().configureTopic(a, 'unlink', false);
+    expect(threads.get('a')!.section).toBeNull();
+    expect(threads.get('b')!.section?.id).toBe('managed');
+    await links().apply('observe', a);
+    expect(threads.get('a')!.section).toBeNull();
+  });
+
+  it('preserves pending DM links and drops stale topic requests when group settings change', async () => {
+    const dm = { ...b, kind: 'dm' as const, identity: { ...b.identity, scopeId: 'dm' } };
+    await links().apply('link', { ...dm, threadId: undefined });
+    await links().apply('link', { ...a, threadId: undefined });
+    await links().configureTopic({ ...b, threadId: undefined }, 'unlink', false);
+    await links().apply('observe', a);
+    await links().apply('observe', dm);
+    expect(threads.get('a')!.section).toBeNull();
+    expect(threads.get('b')!.section?.id).toBe('managed');
+  });
+
+  it('does not re-pin a failed link after a group unlink with a temporary read failure', async () => {
+    await links().configureTopic({ ...a, threadId: undefined }, 'link', false);
+    vi.mocked(api.move).mockRejectedValueOnce(new Error('timeout'));
+    await expect(links().apply('observe', b)).rejects.toThrow('timeout');
+    vi.mocked(api.read).mockRejectedValueOnce(new Error('offline'));
+    expect(await links().configureTopic(a, 'unlink', false)).toContain('未清理');
+    await links().apply('observe', b);
+    expect(threads.get('b')?.section).toBeNull();
+    expect(api.move).toHaveBeenCalledTimes(1);
+    await links().configureTopic(a, 'unlink', false);
+    expect(await links().configureTopic(b, 'status', false)).toContain('继承（关）');
+  });
+
   it('selects one topic even at a shared cwd and survives restart without duplicate moves', async () => {
     await links().apply('link', a, 'Review');
     await links().apply('link', a);

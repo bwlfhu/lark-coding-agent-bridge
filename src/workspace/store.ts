@@ -31,8 +31,12 @@ export class WorkspaceStore {
     }
   }
 
-  cwdFor(chatId: string): string | undefined {
-    return this.data.chats[chatId]?.cwd;
+  // Only an explicitly supplied IM parent can provide defaults. A colon in a
+  // document, meeting or comment key must never create an inheritance edge.
+  cwdFor(scope: string, parentChatId?: string): string | undefined {
+    const local = this.data.chats[scope]?.cwd;
+    if (local || !parentChatId || !scope.startsWith(parentChatId + ':')) return local;
+    return this.data.chats[parentChatId]?.cwd;
   }
 
   setCwd(chatId: string, cwd: string): void {
